@@ -182,14 +182,26 @@
     <script src="{{ asset('js/qz-print.js') }}"></script>
     <script src="{{ asset('js/crypto-js.min.js') }}"></script>
     <script src="{{ asset('js/html2canvas.min.js') }}"></script>
-    
+    <script src="{{ asset('js/print-selection-guard.js') }}"></script>
+
     <script>
         var qz = window.qz;
         var table;
         var isAdmin = @json(auth()->user()->isAdmin());
         // Bulk-print selection - kept independent of the DOM so it survives DataTables
-        // redraws (filter changes, manual refresh all rebuild <tr> checkboxes)
+        // redraws (page change, manual refresh rebuild <tr> checkboxes). Ganti filter
+        // MENGHAPUS centangan (lihat clearSelection) - kanban yang tidak tampil tidak
+        // boleh ikut tercetak / tertandai diam-diam.
         var selectedIds = new Set();
+        // group id -> keterangan singkat, untuk menyebut kanban tercentang yang tidak tampil
+        var selectionLabels = {};
+
+        // Group id baris di halaman tabel yang sedang tampil
+        function visibleGroupIds() {
+            return table.rows({ page: 'current' }).data().toArray().map(function (r) {
+                return String(r.group_id);
+            });
+        }
 
         // localStorage key for persisting filters
         var FILTER_STORAGE_KEY = 'ekanban_shikake_print_machine_filters';
@@ -343,6 +355,8 @@
                             var title = cutoffLock
                                 ? 'Cut Off ' + row.cutoff + ' terkunci - selesaikan print Cut Off ' + row.max_printable_cutoff + ' terlebih dahulu'
                                 : 'Hanya admin yang dapat mencetak ulang';
+                            selectionLabels[data] = (row.process || '') + ' ' + (row.identifier || '')
+                                + ' · ' + (row.conveyor || '-') + ' · ' + row.date + ' S' + row.shift + ' · CO' + row.cutoff;
                             var checkedAttr = selectedIds.has(data) ? ' checked' : '';
                             return '<input type="checkbox" class="row-check" value="' + data + '"' + checkedAttr + (locked ? ' disabled title="' + title + '"' : '') + '>';
                         }
@@ -476,9 +490,18 @@
                 table.ajax.reload(null, resetPaging !== false);
             }
 
+            // Ganti filter = daftar kanban lain, jadi centangan lama dibuang. Kalau
+            // dibiarkan, kanban dari filter sebelumnya ikut tercetak / ikut ditandai
+            // "Tandai Sudah Print" tanpa terlihat di layar.
+            function clearSelection() {
+                selectedIds.clear();
+                updateSelectedCount();
+            }
+
             // Area + process together drive the machine list - either change reloads
             // the options and drops any stale machine selection
             $('#filter_area, #filter_process').on('change', function() {
+                clearSelection();
                 $('#filter_machine').val('').trigger('change.select2');
                 loadMachinesForArea($('#filter_area').val(), $('#filter_process').val());
                 saveFilters();
@@ -487,12 +510,14 @@
 
             // Auto-reload on the remaining filter changes
             $('#filter_machine, #filter_shift, #filter_cutoff, #filter_print_status').on('change', function() {
+                clearSelection();
                 saveFilters();
                 reloadTable();
             });
 
             // Auto-reload when date changes
             $('#filter_date').on('apply.daterangepicker', function() {
+                clearSelection();
                 saveFilters();
                 reloadTable();
             });
@@ -672,9 +697,16 @@
 
             // Bulk print of all checked rows (reads from selectedIds, not the DOM, so a
             // redraw between selecting rows and clicking this button can't drop any of them)
-            $('#btn-print-selected').click(function() {
+            $('#btn-print-selected').click(async function() {
                 var ids = Array.from(selectedIds);
                 if (!ids.length) return;
+                // Centangan dari halaman lain ikut terbawa - tanyakan dulu, jangan
+                // dicetak diam-diam bersama yang tampil.
+                ids = await PrintSelectionGuard.confirmScope(ids, visibleGroupIds(), {
+                    action: 'Print',
+                    labels: selectionLabels
+                });
+                if (!ids || !ids.length) return;
                 printShikake(ids.join(','));
             });
         });
@@ -941,7 +973,11 @@
                 console.error('Print error:', err);
                 if (sentToPrinter) {
                     // Gagal SESUDAH data dikirim ke printer: sebagian/semua tiket mungkin
-                    // sudah keluar, tetapi statusnya belum disimpan.
+                    // sudah keluar, tetapi statusnya belum disimpan. Centangan dihapus:
+                    // operator harus mencentang ulang HANYA kanban yang tiketnya keluar,
+                    // bukan langsung menekan "Tandai Sudah Print" untuk semua yang tadi dicetak.
+                    selectedIds.clear();
+                    await reloadTableAsync();
                     Swal.fire({
                         icon: 'warning',
                         title: 'Print Terputus',
@@ -961,8 +997,13 @@
         // TANPA mencetak. Untuk tiket yang sudah keluar dari printer tetapi statusnya
         // gagal tersimpan otomatis. Kanban yang sudah printed tidak disentuh.
         $(document).on('click', '#btn-mark-selected', async function() {
-            const ids = Array.from(selectedIds);
-            if (!ids.length) return;
+            // Tandai tanpa cetak paling berbahaya bila ada centangan yang tidak
+            // terlihat: kanban itu jadi "printed" padahal kertasnya tidak pernah ada.
+            const ids = await PrintSelectionGuard.confirmScope(Array.from(selectedIds), visibleGroupIds(), {
+                action: 'Tandai',
+                labels: selectionLabels
+            });
+            if (!ids || !ids.length) return;
 
             const confirm = await Swal.fire({
                 icon: 'question',

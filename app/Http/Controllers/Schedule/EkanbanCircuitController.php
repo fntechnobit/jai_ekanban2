@@ -194,20 +194,22 @@ class EkanbanCircuitController extends Controller
             return response()->json(['ok' => true]);
         }
 
-        // Mark circuits as printed
-        $this->ekanbanCircuitService->markAsPrinted($ids, Auth::id());
-
-        $circuits = $this->ekanbanCircuitService->getCircuitsForPrint($ids);
-        
-        Log::info('Print function called with ' . count($circuits) . ' circuits');
-
-        // Generate barcodes and render per-type templates
-        $html = $this->renderCircuitTickets($circuits);
+        // Jalur lama (tanpa check_only / mark_only) dulu langsung menandai printed
+        // SEBELUM ada tiket yang dicetak - dipakai halaman print-preview lama, yang
+        // tombol "Preview"-nya jadi mengubah kanban menjadi printed tanpa kertas.
+        // Status printed sekarang hanya disimpan lewat mark_only (sesudah tiket
+        // terkirim ke printer) atau tombol "Tandai Sudah Print". Tiket diambil
+        // lewat GET print-preview, yang tidak mengubah apa pun.
+        Log::warning('EkanbanCircuit print ditolak: permintaan tanpa check_only/mark_only', [
+            'group_ids' => $ids,
+            'user_id' => Auth::id(),
+            'referer' => $request->headers->get('referer'),
+        ]);
 
         return response()->json([
-            'ok' => true,
-            'html' => $html
-        ]);
+            'ok' => false,
+            'message' => 'Permintaan print tidak valid. Gunakan menu Print Cutting untuk mencetak kanban.',
+        ], 400);
     }
 
     /**
