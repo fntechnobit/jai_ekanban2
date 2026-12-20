@@ -24,6 +24,7 @@ use App\Http\Controllers\MasterData\MasterCircuitController;
 use App\Http\Controllers\AdditionController;
 use App\Http\Controllers\Report\BalanceReportController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\QzTrayController;
 
 Route::get('/', function () {
     if (auth()->check()) {
@@ -49,6 +50,11 @@ Route::middleware('auth')->group(function () {
         ->middleware('check.menu:documentation,can_read')
         ->name('documentation');
     Route::post('/dashboard/generate', [DashboardController::class, 'generate'])->name('dashboard.generate');
+
+    // QZ Tray: sertifikat + tanda tangan perintah print (lihat QzTrayController)
+    Route::get('/qz/certificate', [QzTrayController::class, 'certificate'])->name('qz.certificate');
+    Route::get('/qz/installer', [QzTrayController::class, 'installer'])->name('qz.installer');
+    Route::post('/qz/sign', [QzTrayController::class, 'sign'])->name('qz.sign');
 
     // System Module Routes
     Route::prefix('system')->name('system.')->group(function () {

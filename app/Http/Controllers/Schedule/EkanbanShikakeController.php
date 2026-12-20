@@ -236,11 +236,17 @@ class EkanbanShikakeController extends Controller
             
             $template = $templateMap[$process] ?? 'schedule.ekanban_shikake.print_ticket_generic';
             
-            $htmlParts[] = view($template, [
-                'shikake' => $shikake,
-                'processData' => $processData,
-                'mode' => $mode
-            ])->render();
+            // Dibungkus per kanban dengan group id-nya: halaman print mengirim tiket
+            // ke printer per kanban dan menyimpan status printed tiap kanban begitu
+            // tiketnya terkirim, jadi tiap tiket harus tahu milik kanban mana.
+            $groupId = e($shikake->assy_schedule_id . '-' . $shikake->shikake_id);
+            $htmlParts[] = '<div class="print-group" data-group-id="' . $groupId . '">'
+                . view($template, [
+                    'shikake' => $shikake,
+                    'processData' => $processData,
+                    'mode' => $mode
+                ])->render()
+                . '</div>';
         }
         
         return '<div id="print_stack_ajax">' . implode('', $htmlParts) . '</div>';

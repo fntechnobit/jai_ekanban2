@@ -12,7 +12,7 @@
     // carline listing PPC yang bisa berbeda per baris listing (mis. 812D/837D vs 837D/812D).
     $familyLabel = $circuit->family ?: ($circuit->carline ?? '');
 @endphp
-<div class="ticket circuit-print-wrapper" data-orientation="landscape">
+<div class="ticket circuit-print-wrapper" data-group-id="{{ $circuit->assy_schedule_id }}-{{ $circuit->circuit_id }}" data-orientation="landscape">
     @if(!empty($circuit->image_path))
     <div class="circuit-image-section">
         <img src="{{ asset($circuit->image_path) }}" alt="Circuit Image">

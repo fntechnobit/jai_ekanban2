@@ -23,7 +23,7 @@
     // dengan quiet zone 30 px kiri-kanan (+2 border); kolom 8 melebar bila alamatnya panjang.
     $mcxCol8 = max(150, ($circuit->barcode_store_width ?? 0) + 2 * \App\Helpers\BarcodeHelper::CODE39_QUIET_ZONE + 2 - (40 + 100 + 210 + 80 + 70 + 168 + 167));
 @endphp
-<div class="ticket special-print-wrapper" data-orientation="landscape">
+<div class="ticket special-print-wrapper" data-group-id="{{ $circuit->assy_schedule_id }}-{{ $circuit->circuit_id }}" data-orientation="landscape">
     <div class="ticket-special-print">
         <table class="rows-mcx">
             <colgroup>

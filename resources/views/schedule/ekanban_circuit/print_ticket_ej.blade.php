@@ -61,7 +61,7 @@
     $ejCol11 = max(192, ($circuit->barcode_width ?? 0) + 2 * \App\Helpers\BarcodeHelper::CODE39_QUIET_ZONE + 2 - 96);
     $ejTitle = trim('E-KANBAN CUTTING EJ ' . ($circuit->carline_name ?: $circuit->carline) . ' ' . $circuit->family);
 @endphp
-<div class="ticket circuit-print-wrapper" data-orientation="landscape">
+<div class="ticket circuit-print-wrapper" data-group-id="{{ $circuit->assy_schedule_id }}-{{ $circuit->circuit_id }}" data-orientation="landscape">
     <div class="ticket-circuit-print">
         <table class="ej-table">
             <colgroup>

@@ -42,6 +42,17 @@
                             <i class="fa-solid fa-unlink"></i> Disconnect
                         </button>
                         <span id="qz-status" class="mr-2">QZ: Idle</span>
+                        @if(is_file(config('services.qz.certificate')))
+                            <div class="form-check form-switch mb-0 me-1"
+                                title="Kirim ke printer per kanban dan simpan status tiap kanban. Nyalakan HANYA di PC yang sudah dipasang sertifikat QZ (installer .bat); tanpa sertifikat popup Allow muncul untuk tiap kanban. Mati = 1 job untuk semua tiket (seperti biasa).">
+                                <input class="form-check-input" type="checkbox" id="qz-per-kanban">
+                                <label class="form-check-label small text-nowrap" for="qz-per-kanban">Per kanban</label>
+                            </div>
+                            <a href="{{ route('qz.installer') }}" class="btn btn-sm btn-outline-secondary"
+                                title="Unduh installer sertifikat QZ Tray (.bat) untuk IT - jalankan sekali di tiap PC printer">
+                                <i class="fa-solid fa-certificate"></i>
+                            </a>
+                        @endif
                         <button type="button" class="btn btn-info btn-sm" id="btn-refresh">
                             <i class="fa-solid fa-arrows-rotate"></i> Refresh
                         </button>
@@ -178,8 +189,15 @@
 
 @section('script')
     <!-- QZ Tray -->
+    <script>
+        window.QZ_SECURITY = {
+            certificateUrl: @json(route('qz.certificate')),
+            signUrl: @json(route('qz.sign'))
+        };
+    </script>
     <script src="{{ asset('js/qz-tray.js') }}"></script>
     <script src="{{ asset('js/qz-print.js') }}"></script>
+    <script src="{{ asset('js/kanban-bulk-print.js') }}"></script>
     <script src="{{ asset('js/crypto-js.min.js') }}"></script>
     <script src="{{ asset('js/html2canvas.min.js') }}"></script>
     <script src="{{ asset('js/print-selection-guard.js') }}"></script>
@@ -195,6 +213,23 @@
         var selectedIds = new Set();
         // group id -> keterangan singkat, untuk menyebut kanban tercentang yang tidak tampil
         var selectionLabels = {};
+
+        // Mode print per kanban - disimpan per PC/browser (localStorage, dipakai bersama
+        // halaman print Cutting). Default MATI = semua tiket satu job QZ (seperti biasa),
+        // jadi PC yang belum dipasang sertifikat QZ tetap cukup satu popup Allow.
+        var PER_KANBAN_KEY = 'ekanban.printPerKanban';
+        (function () {
+            var el = document.getElementById('qz-per-kanban');
+            if (!el) return;
+            try { el.checked = localStorage.getItem(PER_KANBAN_KEY) === '1'; } catch (e) {}
+            el.addEventListener('change', function () {
+                try { localStorage.setItem(PER_KANBAN_KEY, el.checked ? '1' : '0'); } catch (e) {}
+            });
+        })();
+        function printPerKanban() {
+            var el = document.getElementById('qz-per-kanban');
+            return !!(el && el.checked);
+        }
 
         // Group id baris di halaman tabel yang sedang tampil
         function visibleGroupIds() {
@@ -804,7 +839,7 @@
         const THRESHOLD = 190;
         const BLANK_AFTER_PAGE_DOTS = 20;
         const CUT_OFFSET_DOTS = 184; // ~23mm feed to pass cutter blade position
-        // Tinggi raster kosong "tumbal" di awal tiap tiket - lihat printStackNow.
+        // Tinggi raster kosong "tumbal" di awal tiap tiket - lihat buildTicketJobs.
         // Naikkan kalau strip pertama tiket masih ada yang hilang.
         const WARMUP_DOTS = 16;
         // Bantalan byte 0x00 di depan tiap perintah raster. Kalau ada byte yang
@@ -834,10 +869,9 @@
                 return;
             }
 
-            // Overlay loading yang memblokir interaksi selama proses print berjalan,
-            // supaya user tahu ada proses berlangsung dan tidak menekan tombol lain
-            // sebelum selesai. Semua jalur keluar di bawah (sukses maupun error)
-            // memanggil Swal.fire lagi, yang otomatis menggantikan modal ini.
+            // Overlay loading yang memblokir interaksi selama tiket disiapkan dan (mode
+            // gabungan) dikirim. Di mode per kanban, KanbanBulkPrint.run menggantinya
+            // dengan modal progress; semua jalur error di bawah memanggil Swal.fire lagi.
             Swal.fire({
                 title: 'Memproses Print...',
                 html: 'Menyiapkan data...',
@@ -851,6 +885,9 @@
                 if (el) el.textContent = msg;
             };
 
+            const idList = String(ids).split(',').map(s => s.trim()).filter(Boolean);
+            let holder = null;
+            let plan;
             let sentToPrinter = false;
             try {
                 // Step 0: Authorization pre-check (must happen before any physical printing)
@@ -917,7 +954,7 @@
                 }
 
                 // Inject into page
-                let holder = document.getElementById('print_area_ajax_holder');
+                holder = document.getElementById('print_area_ajax_holder');
                 if (!holder) {
                     holder = document.createElement('div');
                     holder.id = 'print_area_ajax_holder';
@@ -942,40 +979,56 @@
                 // Allow browser to complete layout before capture
                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-                // Step 2: Print via QZ Tray
-                const ticketCount = stack.querySelectorAll('.ticket').length;
-                console.log('printShikake: sending ' + ticketCount + ' ticket(s) to printer for ids=' + ids);
-                setPrintProgress('Mengirim ' + ticketCount + ' tiket ke printer...');
-                await printStackNow(stack, selectedPrinter, function () { sentToPrinter = true; });
-                holder.innerHTML = '';
+                if (!printPerKanban()) {
+                    // Mode gabungan (default): semua tiket SATU job QZ - satu popup Allow
+                    // walau sertifikat QZ belum terpasang di PC ini - lalu status semua
+                    // kanban disimpan sekaligus sesudah job terkirim.
+                    const tickets = Array.from(stack.querySelectorAll('.ticket'));
+                    const ticketCount = tickets.length;
+                    console.log('printShikake: sending ' + ticketCount + ' ticket(s) to printer for ids=' + ids);
+                    setPrintProgress('Mengirim ' + ticketCount + ' tiket ke printer...');
+                    const jobs = await buildTicketJobs(tickets);
+                    sentToPrinter = true;
+                    await sendJobs(selectedPrinter, jobs);
+                    holder.innerHTML = '';
 
-                // Step 3: Mark as printed ONLY after successful QZ print.
-                // Tiket SUDAH keluar dari printer di titik ini, jadi kegagalan simpan
-                // status tidak boleh lagi ditelan diam-diam (dulu cuma console.warn lalu
-                // tetap tampil "Success" - kanban yang sudah dicetak tampil belum print).
-                setPrintProgress('Menyimpan status print...');
-                const markResult = await saveStatusPrint(ids);
+                    // Tiket SUDAH keluar dari printer di titik ini, jadi kegagalan simpan
+                    // status tidak boleh ditelan diam-diam.
+                    setPrintProgress('Menyimpan status print...');
+                    const markResult = await saveStatusPrint(ids);
 
-                // Step 4: Clear the bulk-print selection and reload table. Popup baru
-                // muncul SESUDAH tabel selesai dimuat ulang, jadi yang dilihat operator
-                // di layar sudah status terbaru dari database.
-                selectedIds.clear();
-                setPrintProgress('Memuat ulang daftar kanban...');
-                await reloadTableAsync();
+                    // Popup baru muncul SESUDAH tabel selesai dimuat ulang, jadi yang
+                    // dilihat operator di layar sudah status terbaru dari database.
+                    selectedIds.clear();
+                    setPrintProgress('Memuat ulang daftar kanban...');
+                    await reloadTableAsync();
 
-                if (markResult.ok) {
-                    Swal.fire('Success!', 'Print completed successfully! (' + ticketCount + ' tiket terkirim ke printer)', 'success');
-                } else {
-                    await warnStatusPrintNotSaved(ids, ticketCount, markResult.message);
+                    if (markResult.ok) {
+                        Swal.fire('Success!', 'Print completed successfully! (' + ticketCount + ' tiket terkirim ke printer)', 'success');
+                    } else {
+                        await warnStatusPrintNotSaved(ids, ticketCount, markResult.message);
+                    }
+                    return;
                 }
 
+                // Tiket dikelompokkan per kanban (pembungkus data-group-id dari
+                // EkanbanShikakeController). Tiket tanpa kanban yang jelas = statusnya
+                // tidak bisa disimpan ke kanban yang benar, jadi print dibatalkan
+                // sebelum ada yang dicetak.
+                plan = KanbanBulkPrint.groupTickets(stack, idList);
+                if (plan.unassigned > 0) {
+                    throw new Error(plan.unassigned + ' tiket tidak punya penanda kanban (server belum diperbarui?).');
+                }
+                if (!plan.groups.length) {
+                    throw new Error('Tidak ada tiket untuk kanban yang dipilih.');
+                }
             } catch (err) {
                 console.error('Print error:', err);
+                if (holder) holder.innerHTML = '';
                 if (sentToPrinter) {
-                    // Gagal SESUDAH data dikirim ke printer: sebagian/semua tiket mungkin
-                    // sudah keluar, tetapi statusnya belum disimpan. Centangan dihapus:
-                    // operator harus mencentang ulang HANYA kanban yang tiketnya keluar,
-                    // bukan langsung menekan "Tandai Sudah Print" untuk semua yang tadi dicetak.
+                    // Mode gabungan, gagal SESUDAH data dikirim ke printer: sebagian/semua
+                    // tiket mungkin sudah keluar, tetapi statusnya belum disimpan. Centangan
+                    // dihapus: operator mencentang ulang HANYA kanban yang tiketnya keluar.
                     selectedIds.clear();
                     await reloadTableAsync();
                     Swal.fire({
@@ -990,7 +1043,39 @@
                     Swal.fire('Error!', 'Print gagal - <strong>belum ada tiket yang dicetak</strong>, aman untuk print ulang.<br><br>'
                         + '<small>' + $('<div>').text(err.toString()).html() + '</small>', 'error');
                 }
+                return;
             }
+
+            // Kirim PER KANBAN: tiap kanban satu job QZ, lalu status printed kanban itu
+            // langsung disimpan. Kalau print terputus di tengah, kanban yang sudah
+            // keluar tetap tercatat printed; sisanya dilaporkan di akhir.
+            console.log('printShikake: ' + plan.groups.length + ' kanban, ids=' + ids);
+            const result = await KanbanBulkPrint.run({
+                groups: plan.groups,
+                missing: plan.missing,
+                labels: selectionLabels,
+                buildJobs: buildTicketJobs,
+                send: jobs => sendJobs(selectedPrinter, jobs),
+                saveStatus: groupId => saveStatusPrint(groupId)
+            });
+            holder.innerHTML = '';
+
+            // Centangan yang tersisa hanya kanban yang PASTI belum tercetak (tidak
+            // diproses / gagal disiapkan) - bisa langsung diprint ulang. Kanban yang
+            // terputus di printer tidak ikut: operator cek kertasnya dulu.
+            const S = KanbanBulkPrint.STATUS;
+            selectedIds.clear();
+            result.items.forEach(function (it) {
+                if (it.status === S.SKIPPED || it.status === S.RENDER_FAILED) selectedIds.add(it.id);
+            });
+            // Laporan muncul SESUDAH tabel dimuat ulang, jadi yang terlihat di layar
+            // sudah status terbaru dari database.
+            await reloadTableAsync();
+
+            await KanbanBulkPrint.showReport(result, {
+                retrySave: groupId => saveStatusPrint(groupId),
+                afterRetry: reloadTableAsync
+            });
         }
 
         // Tombol "Tandai Sudah Print": ubah status kanban yang dicentang menjadi printed
@@ -1092,8 +1177,8 @@
             return { ok: false, message: lastMessage };
         }
 
-        // Tiket sudah tercetak tapi statusnya gagal disimpan: beri tahu operator dengan
-        // jelas dan sediakan tombol simpan ulang - TANPA mencetak ulang kertasnya.
+        // Tiket sudah tercetak tapi statusnya gagal disimpan (mode gabungan): beri tahu
+        // operator dengan jelas dan sediakan tombol simpan ulang - TANPA mencetak ulang.
         async function warnStatusPrintNotSaved(ids, ticketCount, message) {
             while (true) {
                 const choice = await Swal.fire({
@@ -1129,24 +1214,22 @@
             }
         }
 
-        // stackRoot = elemen stack tiket yang BARU diambil untuk print ini. Jangan cari
-        // lewat selector global '#print_stack_ajax': modal preview (ikon mata) juga
+        // Data raw printer untuk tiket-tiket yang diberikan: SATU kanban (mode per
+        // kanban) atau semua tiket bulk print (mode gabungan); hasilnya dikirim sebagai
+        // satu job QZ. Tiket diambil dari stack yang BARU diambil untuk print ini,
+        // bukan lewat selector global '#print_stack_ajax': modal preview (ikon mata) juga
         // memuat <div id="print_stack_ajax"> - tiketnya ikut terambil, terbaca 0x0
         // karena modalnya tersembunyi, lalu print gagal "canvas 0x0" (atau tercetak
         // dobel bila modal masih terbuka).
-        // onSend dipanggil tepat sebelum data dikirim ke printer: sebelum titik itu
-        // belum ada kertas yang keluar.
-        async function printStackNow(stackRoot, printer, onSend) {
-            const tickets = Array.from(stackRoot.querySelectorAll('.ticket'));
+        //
+        // QZ tanpa sertifikat terpercaya memunculkan popup Allow untuk TIAP job, jadi
+        // mode per kanban hanya dinyalakan di PC yang sudah dipasang sertifikat
+        // (override.crt dari installer .bat, lihat QzTrayController::installer).
+        async function buildTicketJobs(tickets) {
             if (!tickets.length) {
                 throw new Error('No tickets found');
             }
 
-            // Send every ticket as ONE combined qz.print() job (not one job per ticket).
-            // QZ Tray's free/unsigned mode pops up a manual confirmation dialog for every
-            // new job - splitting into N jobs means N popups to click, and any missed
-            // popup silently drops that ticket. A single combined job only needs one
-            // approval, matching the already-reliable single-row multi-issue print path.
             const jobs = [{ type: 'raw', format: 'command', flavor: 'hex', data: '1B40' }]; // ESC @ init
 
             let ticketIdx = 0;
@@ -1189,8 +1272,12 @@
             }
 
             console.log('[EKANBAN-DEBUG] total jobs array length (raw commands) = ' + jobs.length + ' for ' + tickets.length + ' ticket(s)');
+            return jobs;
+        }
+
+        // Kirim satu job ke printer. Selesai = data diterima QZ/spooler printer.
+        async function sendJobs(printer, jobs) {
             const cfg = qz.configs.create(printer);
-            if (onSend) onSend();
             await qz.print(cfg, jobs);
             console.log('[EKANBAN-DEBUG] qz.print() resolved OK');
         }

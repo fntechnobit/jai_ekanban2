@@ -359,7 +359,7 @@
     $twistBarcodeWidth = max($circuit->barcode_mesin_width ?? 0, $circuit->barcode_twist_width ?? 0);
     $twistCol9 = max(180, $twistBarcodeWidth + 2 * \App\Helpers\BarcodeHelper::CODE39_QUIET_ZONE + 2 - (92 + 92));
 @endphp
-<div class="ticket twist-print-wrapper" data-orientation="landscape">
+<div class="ticket twist-print-wrapper" data-group-id="{{ $circuit->assy_schedule_id }}-{{ $circuit->circuit_id }}" data-orientation="landscape">
     @if(!empty($circuit->image_path))
     <div class="twist-image-section">
         <img src="{{ asset($circuit->image_path) }}" alt="Circuit Drawing">
