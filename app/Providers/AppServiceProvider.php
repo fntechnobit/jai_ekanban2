@@ -83,10 +83,13 @@ class AppServiceProvider extends ServiceProvider
      * tidak ada gunanya lagi. Hanya menunya yang disembunyikan: hak akses dan halamannya tetap,
      * dan menunya kembali sendiri bila satu conveyor dikembalikan ke verifikasi. Area user sengaja
      * diabaikan supaya semua orang melihat menu yang sama.
+     *
+     * Conveyor tanpa kapasitas tidak dihitung: tidak bisa dijadwalkan (MasterConveyor::isSchedulable),
+     * jadi modenya tidak pernah dipindah dan menunya tidak akan pernah hilang.
      */
     private function semuaConveyorPerCo(): bool
     {
-        $aktif = MasterConveyor::withoutGlobalScope('restrictedByArea')->where('is_active', 1);
+        $aktif = MasterConveyor::withoutGlobalScope('restrictedByArea')->where('is_active', 1)->where('capacity', '>', 0);
 
         return (clone $aktif)->where('generate_mode', MasterConveyor::MODE_PER_CO)->exists()
             && !(clone $aktif)->where('generate_mode', '!=', MasterConveyor::MODE_PER_CO)->exists();
