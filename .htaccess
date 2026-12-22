@@ -1,8 +1,16 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    
-    # If file/directory doesn't exist at root, forward to public/
-    # This ensures storage symlink, assets, and Laravel routes all work
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Aplikasi dilayani dari public/. Berkas proyek di luar folder itu (.env, .git, config,
+    # storage/logs, storage/app/arsip, ...) tidak boleh bisa diunduh lewat browser. Dulu
+    # permintaan hanya diteruskan ke public/ bila berkasnya TIDAK ADA di akar proyek, sehingga
+    # berkas yang ada, termasuk .env, langsung dilayani tanpa login.
+
+    # Dilayani apa adanya: public/, halaman pembuka (index.php mengalihkan ke public/), docs/
+    RewriteRule ^public/ - [L]
+    RewriteRule ^(index\.php)?$ - [L]
+    RewriteRule ^docs/ - [L]
+
+    # Selain itu selalu diteruskan ke public/: aset (js, css), storage/cache (symlink), rute Laravel
     RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
