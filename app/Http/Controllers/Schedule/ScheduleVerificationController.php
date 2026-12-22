@@ -380,7 +380,12 @@ class ScheduleVerificationController extends Controller
 
         if (!$result['success']) {
             // Listing berubah: bukan kegagalan server — layar harus memuat ulang jadwal terbaru.
-            $status = ($result['code'] ?? null) === ScheduleVerificationService::LISTING_CHANGED ? 409 : 500;
+            // Kanban sudah tercetak: permintaan ditolak, bukan kegagalan server.
+            $status = match ($result['code'] ?? null) {
+                ScheduleVerificationService::LISTING_CHANGED => 409,
+                ScheduleVerificationService::PRINTED_KANBAN  => 422,
+                default                                      => 500,
+            };
 
             return response()->json($result, $status);
         }
@@ -389,7 +394,8 @@ class ScheduleVerificationController extends Controller
     }
 
     /**
-     * Preview unverify impact - show which transferred items will be restored or lost.
+     * Preview unverify impact - show which transferred items will be restored or lost,
+     * and whether the shift already has printed kanbans (only admin may continue).
      */
     public function previewUnverify(Request $request)
     {
@@ -405,6 +411,8 @@ class ScheduleVerificationController extends Controller
             $request->input('shift')
         );
 
+        $result['can_force_printed'] = Auth::user()->isAdmin();
+
         return response()->json($result);
     }
 
@@ -419,14 +427,22 @@ class ScheduleVerificationController extends Controller
             'shift' => 'required|integer',
         ]);
 
+        // Unverify shift yang kanbannya sudah tercetak: hanya admin, dan hanya bila layar
+        // mengirim tanda bahwa peringatannya sudah dikonfirmasi. Operator ditolak service.
+        $allowPrinted = Auth::user()->isAdmin()
+            && filter_var($request->input('allow_printed', false), FILTER_VALIDATE_BOOLEAN);
+
         $result = $this->scheduleVerificationService->unverifySchedule(
             $request->input('conveyor_id'),
             $request->input('date'),
-            $request->input('shift')
+            $request->input('shift'),
+            $allowPrinted
         );
 
         if (!$result['success']) {
-            return response()->json($result, 500);
+            $status = ($result['code'] ?? null) === ScheduleVerificationService::PRINTED_KANBAN ? 422 : 500;
+
+            return response()->json($result, $status);
         }
 
         return response()->json($result);
