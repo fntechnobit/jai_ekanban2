@@ -281,9 +281,9 @@ class EkanbanCircuitController extends Controller
     private function generateCircuitCuttingBarcodes($circuit)
     {
         BarcodeHelper::generateCircuitBarcodes($circuit, 'barcode_kanban', 'cct_no', 'barcode_mesin', 'cct_code');
-        // Generate QR code for qrcode_shikake
+        // qrcode_shikake unik per kanban -> data URI tanpa file (lihat generateQRCodeInline)
         if (!empty($circuit->qrcode_shikake)) {
-            $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_shikake, 'circuit');
+            $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_shikake);
         }
     }
 
@@ -315,7 +315,7 @@ class EkanbanCircuitController extends Controller
         }
 
         if (!empty($circuit->barcode_kanban)) {
-            $circuit->qr_code_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_kanban, 'circuit');
+            $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
         }
 
         if (!empty($circuit->qrcode_drawing)) {
@@ -338,7 +338,7 @@ class EkanbanCircuitController extends Controller
     private function generateKanbanQr($circuit)
     {
         if (!empty($circuit->barcode_kanban)) {
-            $circuit->qr_code_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_kanban, 'circuit');
+            $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
         }
     }
 
@@ -406,9 +406,9 @@ class EkanbanCircuitController extends Controller
      */
     private function generateCircuitTwistBarcodes($circuit)
     {
-        // QR code for barcode_kanban (bottom-left)
+        // QR code for barcode_kanban (bottom-left) - unik per kanban, data URI tanpa file
         if (!empty($circuit->barcode_kanban)) {
-            $circuit->qr_code_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_kanban, 'circuit');
+            $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
         }
 
         // Linear barcodes (Code 39) - tinggi dibatasi oleh tinggi cell rowspan=2 di
@@ -428,8 +428,9 @@ class EkanbanCircuitController extends Controller
         }
 
         // QR code for qrcode_shikake (generated, same format as barcode_kanban but with shikake_code)
+        // - unik per kanban, data URI tanpa file
         if (!empty($circuit->qrcode_shikake)) {
-            $circuit->qr_qrcode_shikake_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_shikake, 'circuit');
+            $circuit->qr_qrcode_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_shikake);
         }
 
         // Linear barcode for barcode_process (section A/B right side)
