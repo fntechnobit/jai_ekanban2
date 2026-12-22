@@ -23,6 +23,24 @@
         .card-body .select2-container--bootstrap-5 .select2-selection__arrow {
             height: 29px !important;
         }
+        /* Cut Off multi pilihan: tinggi ikut jumlah pilihan, tidak terpotong 31px */
+        .card-body .select2-container--bootstrap-5 .select2-selection.select2-selection--multiple {
+            height: auto !important;
+            min-height: 31px !important;
+            padding: 0.125rem 0.5rem !important;
+        }
+        .card-body .select2-container--bootstrap-5 .select2-selection--multiple .select2-selection__rendered {
+            display: inline;
+        }
+        .card-body .select2-container--bootstrap-5 .select2-selection--multiple .select2-selection__choice {
+            margin: 0.125rem 0.25rem 0.125rem 0;
+            padding: 0 0.4rem;
+            font-size: 0.8rem;
+        }
+        .card-body .select2-container--bootstrap-5 .select2-selection--multiple .select2-search__field {
+            margin-top: 0.2rem;
+            height: 1.25rem;
+        }
         /* Datepicker text align right */
         #filter_date {
             text-align: right;
@@ -103,17 +121,17 @@
                         </div>
                         <div class="row g-2">
                             <div class="col-md-3">
-                                <input type="text" class="form-control form-control-sm" id="filter_date" readonly placeholder="Select date">
+                                <input type="text" class="form-control form-control-sm" id="filter_date" readonly placeholder="Select date range">
                             </div>
                             <div class="col-md-3">
                                 <select class="form-select form-select-sm select2" id="filter_shift" required>
+                                    <option value="all">- Semua Shift -</option>
                                     <option value="1" selected>Shift 1</option>
                                     <option value="2">Shift 2</option>
                                 </select>
                             </div>
                             <div class="col-md-3">
-                                <select class="form-select form-select-sm select2" id="filter_cutoff">
-                                    <option value="">- All Cut Off -</option>
+                                <select class="form-select form-select-sm" id="filter_cutoff" multiple>
                                     <option value="1">Cut Off 1</option>
                                     <option value="2">Cut Off 2</option>
                                     <option value="3">Cut Off 3</option>
@@ -152,6 +170,7 @@
                                     <th>Issue</th>
                                     <th>Seq</th>
                                     <th>Kanban</th>
+                                    <th>Tanggal</th>
                                     <th>CO</th>
                                     <th>#</th>
                                     <th width="12%">Action</th>
@@ -349,15 +368,21 @@
                 machine: $('#filter_machine').val(),
                 type: $('#filter_type').val(),
                 print_status: $('#filter_print_status').val(),
-                date: $('#filter_date').data('daterangepicker').startDate.format('YYYY-MM-DD'),
+                date_start: $('#filter_date').data('daterangepicker').startDate.format('YYYY-MM-DD'),
+                date_end: $('#filter_date').data('daterangepicker').endDate.format('YYYY-MM-DD'),
                 shift: $('#filter_shift').val(),
-                cutoff: $('#filter_cutoff').val()
+                cutoff: selectedCutoffs()
             };
             try {
                 localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(filters));
             } catch (e) {
                 console.warn('Failed to save filters:', e);
             }
+        }
+
+        // Cut off yang dipilih (multi pilihan) sebagai array; kosong = semua cut off
+        function selectedCutoffs() {
+            return $('#filter_cutoff').val() || [];
         }
 
         function loadFilters() {
@@ -388,6 +413,15 @@
                 theme: 'bootstrap-5'
             });
 
+            // Cut Off: bisa pilih beberapa sekaligus, dropdown tetap terbuka saat memilih
+            $('#filter_cutoff').select2({
+                theme: 'bootstrap-5',
+                placeholder: '- All Cut Off -',
+                allowClear: true,
+                closeOnSelect: false,
+                width: '100%'
+            });
+
             // Force height after initialization
             setTimeout(function() {
                 $('.select2-container--bootstrap-5 .select2-selection').css({
@@ -399,15 +433,17 @@
             // Load saved filters from localStorage
             var savedFilters = loadFilters();
 
-            // Initialize single date picker (restore saved date if present)
-            var currentDate = (savedFilters && savedFilters.date)
-                ? moment(savedFilters.date, 'YYYY-MM-DD')
-                : moment();
+            // Initialize date range picker (restore saved range if present; "date" is
+            // the old single-date filter still sitting in some browsers' localStorage)
+            var savedStart = savedFilters && (savedFilters.date_start || savedFilters.date);
+            var savedEnd = savedFilters && (savedFilters.date_end || savedFilters.date);
+            var rangeStart = savedStart ? moment(savedStart, 'YYYY-MM-DD') : moment();
+            var rangeEnd = savedEnd ? moment(savedEnd, 'YYYY-MM-DD') : rangeStart.clone();
 
             $('#filter_date').daterangepicker({
-                singleDatePicker: true,
                 autoApply: true,
-                startDate: currentDate,
+                startDate: rangeStart,
+                endDate: rangeEnd,
                 locale: {
                     format: 'DD-MM-YYYY'
                 }
@@ -418,7 +454,15 @@
                 if (savedFilters.area) $('#filter_area').val(savedFilters.area);
                 if (savedFilters.type) $('#filter_type').val(savedFilters.type);
                 if (savedFilters.shift) $('#filter_shift').val(savedFilters.shift);
-                if (savedFilters.cutoff) $('#filter_cutoff').val(savedFilters.cutoff);
+                if (savedFilters.cutoff) {
+                    // Format lama tersimpan sebagai string ("3" / "1,2"), format baru array
+                    var savedCutoffs = Array.isArray(savedFilters.cutoff)
+                        ? savedFilters.cutoff
+                        : String(savedFilters.cutoff).split(',');
+                    $('#filter_cutoff').val(savedCutoffs.filter(function (c) {
+                        return /^[1-5]$/.test(String(c).trim());
+                    }).map(function (c) { return String(c).trim(); }));
+                }
                 if (savedFilters.print_status) $('#filter_print_status').val(savedFilters.print_status);
                 // Refresh select2 display for restored values
                 $('#filter_area, #filter_type, #filter_shift, #filter_cutoff, #filter_print_status').trigger('change.select2');
@@ -440,10 +484,11 @@
                     data: function(d) {
                         var dateObj = $('#filter_date').data('daterangepicker');
                         d.area_id = $('#filter_area').val();
-                        d.cutoff = $('#filter_cutoff').val();
+                        d.cutoff = selectedCutoffs().join(',');
                         d.machine = $('#filter_machine').val();
                         d.type = $('#filter_type').val();
-                        d.date = dateObj.startDate.format('YYYY-MM-DD');
+                        d.date_start = dateObj.startDate.format('YYYY-MM-DD');
+                        d.date_end = dateObj.endDate.format('YYYY-MM-DD');
                         d.shift = $('#filter_shift').val();
                         d.print_status = $('#filter_print_status').val();
                     },
@@ -468,7 +513,7 @@
                             ? xhr.responseJSON.error
                             : 'Gagal memuat data (HTTP ' + xhr.status + '). Coba refresh.';
                         $('#circuit-table tbody').html(
-                            '<tr><td colspan="14" class="text-center text-danger">' +
+                            '<tr><td colspan="15" class="text-center text-danger">' +
                             '<i class="fa-solid fa-triangle-exclamation"></i> ' + msg + '</td></tr>'
                         );
                     }
@@ -560,8 +605,15 @@
                             return '-';
                         }
                     },
-                    { 
-                        data: 'shift', 
+                    {
+                        data: 'date',
+                        name: 'date',
+                        width: '7%',
+                        className: 'text-center text-nowrap',
+                        orderable: false
+                    },
+                    {
+                        data: 'shift',
                         name: 'shift', 
                         width: '4%', 
                         className: 'text-center',
@@ -672,10 +724,11 @@
                 $('#filter_area').val('').trigger('change');
                 $('#filter_type').val('all').trigger('change');
                 $('#filter_shift').val('1').trigger('change');
-                $('#filter_cutoff').val('').trigger('change');
+                $('#filter_cutoff').val([]).trigger('change');
                 $('#filter_print_status').val('not_printed').trigger('change');
                 $('#filter_machine').val('').trigger('change');
                 $('#filter_date').data('daterangepicker').setStartDate(moment());
+                $('#filter_date').data('daterangepicker').setEndDate(moment());
                 // Clear table (and say which filter is missing)
                 reloadTable();
             });

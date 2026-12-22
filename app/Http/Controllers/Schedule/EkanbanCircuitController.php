@@ -57,7 +57,7 @@ class EkanbanCircuitController extends Controller
             } catch (\Exception $e) {
                 Log::error('EkanbanCircuit DataTable error: ' . $e->getMessage(), [
                     'trace' => $e->getTraceAsString(),
-                    'filters' => $request->only(['machine', 'date', 'shift', 'cutoff', 'type', 'print_status']),
+                    'filters' => $request->only(['machine', 'date_start', 'date_end', 'shift', 'cutoff', 'type', 'print_status']),
                 ]);
                 return response()->json([
                     'draw' => intval($request->input('draw', 1)),

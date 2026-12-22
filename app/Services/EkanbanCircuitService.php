@@ -96,10 +96,13 @@ class EkanbanCircuitService
         }
 
         if (!$hasOrder) {
-            // Default: shift asc, cutoff asc, seq asc, cv asc
+            // Default: shift asc, cutoff asc, seq asc, tanggal asc, cv asc.
+            // Filter tanggal berupa range, tetapi urutan tetap seq terkecil dulu;
+            // tanggal hanya pemisah bila seq-nya sama.
             $query->orderBy('assy_schedule.shift', 'asc');
             $query->orderBy('cutoff', 'asc');
             $query->orderBy(DB::raw('CAST(master_circuit.sequence AS UNSIGNED)'), 'asc');
+            $query->orderBy('assy_schedule.schedule', 'asc');
             $query->orderBy('master_conveyor.conveyor', 'asc');
         }
 
@@ -114,9 +117,10 @@ class EkanbanCircuitService
             $data = $query->skip($start)->take($length)->get();
         }
 
-        // Highest cut off whose kanban may be printed right now - a cut off only
-        // unlocks once every earlier cut off in the same scope is fully printed.
-        $maxPrintableCutoff = $this->getMaxPrintableCutoff($request);
+        // Tanggal + shift (di dalam filter) yang CO1/CO2-nya belum selesai diprint -
+        // CO3 ke atas di tanggal/shift itu masih terkunci. Dihitung per tanggal +
+        // shift, sama seperti guard server getCutoffOrderViolation().
+        $gatedDates = $this->getGatedDates($request);
 
         // Area yang mematikan aturan urutan cut off: kanbannya selalu boleh diprint.
         $ruleOffSchedules = CutoffPrintRule::scheduleIdsWithRuleOff(collect($data)->pluck('assy_schedule_id')->unique()->all());
@@ -125,6 +129,9 @@ class EkanbanCircuitService
         foreach ($data as $index => $row) {
             // New Group ID format: assyScheduleId-masterCircuitId
             $groupId = $row->assy_schedule_id . '-' . $row->master_circuit_id;
+            $maxPrintableCutoff = isset($gatedDates[self::gateKey($row->date, $row->shift)])
+                ? self::GATE_CUTOFF
+                : self::MAX_CUTOFF;
             $canPrint = (int) $row->cutoff <= $maxPrintableCutoff || isset($ruleOffSchedules[$row->assy_schedule_id]);
 
             $result[] = [
@@ -311,11 +318,12 @@ class EkanbanCircuitService
                 'assy_schedule_circuit.cutoff as kanban_cutoff'
             ])
             // Match the print-machine listing's default order (shift, cutoff, sequence,
-            // conveyor) so printed tickets come out in the same order shown on screen -
-            // previously ordered by cct_no/issue, which could scramble a bulk-print batch.
+            // tanggal, conveyor) so printed tickets come out in the same order shown on
+            // screen - previously ordered by cct_no/issue, which could scramble a bulk-print batch.
             ->orderBy('assy_schedule.shift')
             ->orderBy('assy_schedule_circuit.cutoff')
             ->orderBy(DB::raw('CAST(master_circuit.sequence AS UNSIGNED)'))
+            ->orderBy('assy_schedule.schedule')
             ->orderBy('master_conveyor.conveyor')
             ->orderBy('assy_schedule_circuit.issue')
             ->get();
@@ -495,9 +503,16 @@ class EkanbanCircuitService
     {
         $this->applyScopeFilters($query, $request);
 
-        // Cut off filter
+        // Cut off filter - multi pilihan, dikirim dipisah koma ("1,3,5");
+        // satu nilai ("3") tetap diterima. Kosong = semua cut off.
         if ($request->filled('cutoff')) {
-            $query->where('assy_schedule_circuit.cutoff', $request->cutoff);
+            $cutoffs = array_values(array_intersect(
+                array_map('intval', explode(',', (string) $request->input('cutoff'))),
+                range(1, self::MAX_CUTOFF)
+            ));
+            if ($cutoffs) {
+                $query->whereIn('assy_schedule_circuit.cutoff', $cutoffs);
+            }
         }
 
         // Print status filter - use HAVING with MIN for group-level check
@@ -562,14 +577,35 @@ class EkanbanCircuitService
             $query->where('master_conveyor.master_area_id', $request->area_id);
         }
 
-        // Single date filter
-        if ($request->filled('date')) {
-            SameDay::where($query, 'assy_schedule.schedule', $request->date);
+        // Range tanggal (date_start..date_end). Parameter lama "date" (satu
+        // tanggal) tetap diterima. Rentang [start 00:00, end+1 00:00) supaya index
+        // pada assy_schedule.schedule tetap terpakai (lihat SameDay).
+        $dateStart = $this->parseDate($request->input('date_start', $request->input('date')));
+        if ($dateStart) {
+            $dateEnd = $this->parseDate($request->input('date_end')) ?? $dateStart->copy();
+            if ($dateEnd->lt($dateStart)) {
+                [$dateStart, $dateEnd] = [$dateEnd, $dateStart];
+            }
+            $query->where('assy_schedule.schedule', '>=', $dateStart->toDateTimeString())
+                ->where('assy_schedule.schedule', '<', $dateEnd->copy()->addDay()->toDateTimeString());
         }
 
-        if ($request->filled('shift')) {
+        // "all" = Semua Shift
+        if ($request->filled('shift') && $request->shift !== 'all') {
             $query->where('assy_schedule.shift', $request->shift);
         }
+    }
+
+    /** Tanggal 'Y-m-d' dari filter jadi awal hari; null bila kosong/tidak valid. */
+    private function parseDate($value): ?Carbon
+    {
+        $value = is_string($value) ? trim($value) : '';
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m)
+            || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return null;
+        }
+
+        return Carbon::createFromFormat('Y-m-d', $value)->startOfDay();
     }
 
     /**
@@ -577,8 +613,12 @@ class EkanbanCircuitService
      * only unlock once every CO1/CO2 kanban in the same scope
      * (machine + type + area + date + shift) has been printed - and then they
      * unlock together, not one cut off at a time.
+     *
+     * Filter tanggal berupa range dan shift boleh "Semua Shift", jadi aturan
+     * dievaluasi per tanggal + shift: kembalikan ['Y-m-d|shift' => true] untuk
+     * tanggal/shift yang masih punya CO1/CO2 belum diprint.
      */
-    public function getMaxPrintableCutoff(Request $request): int
+    public function getGatedDates(Request $request): array
     {
         $query = DB::table('assy_schedule_circuit')
             ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
@@ -592,8 +632,17 @@ class EkanbanCircuitService
 
         $this->applyScopeFilters($query, $request);
 
-        // Satu saja kanban CO1/CO2 yang belum diprint sudah menahan CO3 ke atas.
-        return $query->exists() ? self::GATE_CUTOFF : self::MAX_CUTOFF;
+        // Satu saja kanban CO1/CO2 yang belum diprint sudah menahan CO3 ke atas
+        // di tanggal + shift yang sama.
+        return $query->selectRaw('DISTINCT DATE(assy_schedule.schedule) as d, assy_schedule.shift as s')
+            ->get()
+            ->mapWithKeys(fn ($r) => [self::gateKey($r->d, $r->s) => true])
+            ->all();
+    }
+
+    private static function gateKey($date, $shift): string
+    {
+        return Carbon::parse($date)->toDateString() . '|' . $shift;
     }
 
     /**
