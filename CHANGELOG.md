@@ -34,7 +34,7 @@ Developer dan AI agent: setiap commit yang menambah migration, kunci `.env`/conf
 | `2675fea` | 22 Des | QR kanban dibuat langsung di HTML tiket, tidak lagi disimpan sebagai file | — |
 | `03d6524` | 22 Des | `.env` dan berkas proyek tidak bisa diunduh lewat browser; `.env` antar aplikasi tidak lagi tertukar | Cek 2 di bawah |
 | `ea5c71f` | 22 Des | Import master menolak qty kosong, ekspor Excel hemat memori, cache QR/barcode aman | — |
-| `da604c4` | 22 Des | Menu Schedule Verification hilang sendiri bila semua conveyor aktif sudah memakai Generate per CO | — |
+| `da604c4`, `bc30cd4` | 22 Des | Menu Schedule Verification hilang sendiri bila semua conveyor aktif sudah memakai Generate per CO | — |
 | `a7ba548` | 22 Des | **Arsip data 1 bulan dengan saldo pindahan**, dan **perbaikan hasil pemeriksaan semua alur** (qty, print, akses, sinkron) | **Migration** (2). Arsip **mati** sampai diaktifkan (lihat bawah). Baca "Yang berubah bagi operator" |
 | (sesudahnya) | 22 Des | Catatan `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md`, dokumen rencana | — |
 
@@ -254,7 +254,11 @@ Arsip **menghapus data** sesudah file arsipnya dibuat dan dicek, jadi arsip seng
 - QR dan barcode dari master tetap di-cache di `storage/app/public/cache`.
 - Sebelumnya setiap kanban meninggalkan satu PNG (±1,5 juta file di satu folder), dan bulk print makin lambat setiap hari.
 
-**Arsip data 1 bulan dengan saldo pindahan.**
+**`da604c4`, `bc30cd4` Menu Schedule Verification.**
+- Menu hilang dari sidebar bila semua conveyor aktif yang punya kapasitas sudah memakai Generate per CO, dan muncul lagi bila satu saja dikembalikan ke verifikasi. Hak akses dan alamat halamannya tidak berubah.
+- Conveyor aktif tanpa kapasitas tidak dihitung, karena tidak bisa dijadwalkan.
+
+**`a7ba548` Arsip data 1 bulan dengan saldo pindahan.**
 - Perintah `php artisan kanban:archive [--batas=Y-m-d] [--pratinjau] [--optimize]`, kartu **Arsip Data** di halaman Backup Database (pratinjau, tombol "Arsipkan sekarang" untuk Super Admin/Admin yang berjalan di latar, riwayat, unduh file), config `config/arsip.php`.
 - Kunci `.env` baru, semuanya opsional:
   - `KANBAN_ARSIP_AKTIF` (default `false`);
