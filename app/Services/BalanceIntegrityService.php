@@ -283,18 +283,22 @@ class BalanceIntegrityService
     {
         $s = self::SKEMA[$type] ?? throw new \InvalidArgumentException("Tipe tidak dikenal: {$type}");
 
-        $rows = DB::table($s['kanban'])
-            ->select('barcode_kanban', DB::raw('COUNT(*) AS jumlah'), DB::raw('MIN(release_date) AS pertama'), DB::raw('MAX(release_date) AS terakhir'))
-            ->groupBy('barcode_kanban', $s['key'])
-            ->havingRaw('COUNT(*) > 1')
-            ->orderByDesc('jumlah')
-            ->limit($limit)
-            ->get();
+        // Barcode kembar dicari lewat index-nya dulu, baru dipisah per master. Mengelompokkan seluruh
+        // tabel per barcode + master mengurutkan semua kanban di disk (1,5 juta baris: 2 x 30 detik).
+        $rows = $this->tanpaSplit(fn () => DB::select("
+            SELECT x.*, COUNT(*) OVER () AS total
+            FROM (SELECT k.barcode_kanban, COUNT(*) AS jumlah, MIN(k.release_date) AS pertama, MAX(k.release_date) AS terakhir
+                  FROM (SELECT barcode_kanban FROM {$s['kanban']} GROUP BY barcode_kanban HAVING COUNT(*) > 1) d
+                  STRAIGHT_JOIN {$s['kanban']} k ON k.barcode_kanban = d.barcode_kanban
+                  GROUP BY k.barcode_kanban, k.{$s['key']}
+                  HAVING COUNT(*) > 1) x
+            ORDER BY x.jumlah DESC
+            LIMIT " . (int) $limit));
 
-        $total = DB::table(DB::raw("(SELECT barcode_kanban FROM {$s['kanban']} GROUP BY barcode_kanban, {$s['key']} HAVING COUNT(*) > 1) x"))
-            ->count();
-
-        return ['total' => $total, 'contoh' => $rows->map(fn ($r) => (array) $r)->all()];
+        return [
+            'total'  => (int) ($rows[0]->total ?? 0),
+            'contoh' => array_map(fn ($r) => array_diff_key((array) $r, ['total' => 0]), $rows),
+        ];
     }
 
     /**
