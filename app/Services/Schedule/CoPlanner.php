@@ -40,13 +40,28 @@ class CoPlanner
      */
     public function plan(array $urutan, array $listings, array $drafts = [], array $tertutup = []): array
     {
+        // Sisa minus (SIREP mengurangi qty sesudah di-generate) berarti assy itu sudah terlanjur
+        // keluar: ditutup dari listing tertua assy yang sama, supaya jumlah saran tidak melebihi
+        // saldo dan generate tidak menolaknya.
+        $minus = [];
+        foreach ($listings as $l) {
+            if ((int) $l['qty'] < 0) {
+                $minus[(string) $l['assy']] = ($minus[(string) $l['assy']] ?? 0) - (int) $l['qty'];
+            }
+        }
+
         $pool = [];
         foreach (array_values($listings) as $l) {
+            $qty    = max(0, (int) $l['qty']);
+            $tutup  = min($qty, $minus[(string) $l['assy']] ?? 0);
+            if ($tutup > 0) {
+                $minus[(string) $l['assy']] -= $tutup;
+            }
             $pool[] = [
                 'id'   => (int) $l['id'],
                 'assy' => (string) $l['assy'],
                 'date' => (string) $l['date'],
-                'qty'  => max(0, (int) $l['qty']),
+                'qty'  => $qty - $tutup,
             ];
         }
 

@@ -159,9 +159,16 @@ class GenerateKanbanPageService
                 if ($l->assy !== $assy || ($l->sisa === 0 && $l->date < $hariIni)) {
                     continue;
                 }
-                $jadwal[$l->date] ??= ['date' => $l->date, 'label' => $this->labelTanggal($l->date), 'qty' => 0, 'sisa' => 0];
-                $jadwal[$l->date]['qty']  += $l->qty;
-                $jadwal[$l->date]['sisa'] += $l->sisa;
+                // Saldo pindahan (sisa listing yang sudah diarsip) punya baris sendiri.
+                $k = $l->pindahan_id ? 'pindahan-' . $l->pindahan_id : $l->date;
+                $jadwal[$k] ??= [
+                    'date'  => $l->date,
+                    'label' => $l->pindahan_id ? 'Saldo pindahan s/d ' . $this->labelTanggal($l->date) : $this->labelTanggal($l->date),
+                    'qty'   => 0,
+                    'sisa'  => 0,
+                ];
+                $jadwal[$k]['qty']  += $l->qty;
+                $jadwal[$k]['sisa'] += $l->sisa;
                 $total  += $l->qty;
                 $keluar += $l->keluar;
             }
@@ -220,14 +227,16 @@ class GenerateKanbanPageService
             ->where('is_lock', '!=', 0)
             ->orderBy('id')
             ->toBase()
-            ->get(['id', 'schedule', 'shift', 'cutoff', 'assy', 'qty', 'listing_id', 'generation_id'])
+            ->get(['id', 'schedule', 'shift', 'cutoff', 'assy', 'qty', 'listing_id', 'saldo_pindahan_id', 'generation_id'])
             ->each(function ($r) use (&$keluar, $tanggalListing) {
                 $key = CoSequence::key(substr((string) $r->schedule, 0, 10), (int) $r->shift, (int) $r->cutoff);
+                // Sumber saldo pindahan ada di daftar dengan id negatif (lihat SaldoService).
+                $sumber = $r->saldo_pindahan_id ? -(int) $r->saldo_pindahan_id : $r->listing_id;
                 $keluar[$key][] = [
                     'id'            => (int) $r->id,
                     'assy'          => (string) $r->assy,
                     'qty'           => (int) $r->qty,
-                    'date'          => $tanggalListing[$r->listing_id] ?? null,
+                    'date'          => $tanggalListing[$sumber] ?? null,
                     'generation_id' => $r->generation_id ? (int) $r->generation_id : null,
                 ];
             });
@@ -416,6 +425,8 @@ class GenerateKanbanPageService
                 'can_edit'     => $isAdmin && !$ended,
                 'can_generate' => $isAdmin && !$ended && $belum,
                 'batal_id'     => $batal,
+                // Dikirim balik saat generate: menolak bila PC lain sudah mengubah conveyor ini.
+                'gen_terakhir' => (int) ($terakhir->id ?? 0),
                 'batal_info'   => $batalInfo,
                 'addable'      => $isAdmin && !$ended ? count(array_diff($aktif, $diBaris)) : 0,
             ];

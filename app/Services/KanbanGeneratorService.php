@@ -72,7 +72,7 @@ class KanbanGeneratorService
 
             // Reverse balance contributions from old kanbans BEFORE clearing them.
             // Kekurangan (sisa negatif) dibawa ke generate di bawah ini.
-            $this->reverseBalanceForScheduleGroup($conveyorId, $date, $shift, true);
+            $this->reverseBalanceForScheduleGroup($conveyorId, $date, $shift);
 
             // Clear existing kanban data for this schedule group
             $this->clearKanbanData($conveyorId, $date, $shift);
@@ -82,9 +82,6 @@ class KanbanGeneratorService
 
             // Generate shikake kanbans
             $shikakeCount = $this->generateShikakeKanbans($conveyorId, $conveyor, $schedules, $date, $shift);
-
-            // Saldo tidak boleh tersimpan negatif.
-            $this->settleNegativeBalances($conveyorId, $date, $shift);
 
             DB::commit();
 
@@ -484,11 +481,6 @@ class KanbanGeneratorService
             $tempSisa -= $kebutuhan;
         }
 
-        Log::info("KanbanGeneratorService: First pass complete", [
-            'total_issue' => $totalIssue,
-            'temp_sisa' => $tempSisa
-        ]);
-
         // Second pass: generate kanbans with issue format XXX/YYY
         foreach ($schedulesWithKebutuhan as $item) {
             $schedule = $item['schedule'];
@@ -569,7 +561,7 @@ class KanbanGeneratorService
                     'cct_code' => $circuit->cct_code,
                     'to_store' => $circuit->to_store,
                     'shikake_code' => $circuit->shikake_code,
-                    'qty_kanban' => $circuit->qty ?? 1, // Fallback to 1 if not set
+                    'qty_kanban' => $this->lot($circuit->qty, "circuit {$circuit->cct_no} ({$circuit->cct_code})"),
                     'released_note' => $circuit->released_note ?? null,
                     'assy_codes' => [],
                 ];
@@ -624,7 +616,7 @@ class KanbanGeneratorService
                     'carline' => $shikake->carline ?? '',
                     'code' => $shikakeCode,
                     'process' => $shikake->process,
-                    'qty_kanban' => $shikake->qty ?? 1, // Fallback to 1 if not set
+                    'qty_kanban' => $this->lot($shikake->qty, "shikake {$shikakeCode} ({$shikake->process})"),
                     'released_note' => $shikake->released_note ?? null,
                     'assy_codes' => [],
                 ];
@@ -713,6 +705,19 @@ class KanbanGeneratorService
     }
 
     /**
+     * Lot dari master. Master tanpa lot menghentikan generate dengan pesan jelas; dulu dianggap
+     * lot 1, sehingga satu shift menerbitkan ribuan kanban berisi 1 pcs.
+     */
+    private function lot($qty, string $item): int
+    {
+        if ((int) $qty <= 0) {
+            throw new \RuntimeException("Qty per kanban {$item} belum diisi di master. Isi dulu di Master Data, lalu ulangi.");
+        }
+
+        return (int) $qty;
+    }
+
+    /**
      * Resolve shikake code based on process type from the related sub-table.
      *
      * - BONDER    → master_shikake_bonder.bonder_no
@@ -742,24 +747,21 @@ class KanbanGeneratorService
      * Must be called BEFORE clearing kanban data so we can read the old records.
      * Only reverses sisa (carry-over). nomor_urut is NOT reversed to prevent duplicates.
      *
-     * Bila pembalikan membuat sisa negatif — mutasi sesudah generate ini (defect, atau
-     * generate shift berikutnya) sudah memakai sisa lot hasil generate ini — perilakunya
-     * bergantung pada $carryDeficit:
-     *  - false (unverify): sisa dipotong ke 0 seperti sebelumnya.
-     *  - true  (verify ulang): kekurangan dibawa ke generate ulang yang langsung menyusul
-     *    di transaksi yang sama, supaya kanban yang terbit menutup kekurangan itu dan
-     *    saldo akhirnya tetap = saldo awal + Σ generate + addition − defect. Dulu dipotong
-     *    ke 0 sehingga saldo jadi lebih besar dari fisik (contoh: surplus 25, defect 25,
-     *    verify ulang → saldo 25, padahal 0). Sisa negatif yang tidak terpakai oleh
-     *    generate ulang dinolkan oleh settleNegativeBalances().
+     * Pembalikan bisa membuat sisa NEGATIF, dan itu disimpan apa adanya: mutasi sesudah
+     * generate ini (defect, atau generate shift berikutnya) sudah memakai sisa lot dari kanban
+     * yang sekarang dihapus, jadi barangnya memang kurang sebanyak itu. Verify berikutnya —
+     * shift ini lagi maupun shift lain — menerbitkan kanban lebih untuk menutupnya, sehingga
+     * saldo selalu = saldo awal + Σ generate + addition − defect.
+     *
+     * Dulu kekurangan dipotong ke 0: unverify lalu verify S1 saat S2 sudah diverifikasi membuat
+     * stok semu, dan shift sesudahnya dicetak kurang (AB8 17-12-2026: 75 circuit, +1.995 pcs).
      *
      * @param int $conveyorId
      * @param string $date
      * @param int $shift
-     * @param bool $carryDeficit
      * @return void
      */
-    public function reverseBalanceForScheduleGroup(int $conveyorId, string $date, int $shift, bool $carryDeficit = false): void
+    public function reverseBalanceForScheduleGroup(int $conveyorId, string $date, int $shift): void
     {
         // --- Preferred path: reverse using the exact generation ledger ---
         // Each ledger row stores delta = produced - kebutuhan (= sisa_after - sisa_before)
@@ -780,15 +782,9 @@ class KanbanGeneratorService
         foreach ($ledgerRows as $row) {
             $ledgerHandled[$row->item_type][] = (int) $row->master_id;
 
-            if ($row->item_type === KanbanGenerationLog::TYPE_CIRCUIT) {
-                $balance = KanbanBalanceCircuit::where('conveyor_id', $conveyorId)
-                    ->where('master_circuit_id', $row->master_id)
-                    ->first();
-            } else {
-                $balance = KanbanBalanceShikake::where('conveyor_id', $conveyorId)
-                    ->where('master_shikake_id', $row->master_id)
-                    ->first();
-            }
+            $balance = $row->item_type === KanbanGenerationLog::TYPE_CIRCUIT
+                ? KanbanBalanceCircuit::kunci($conveyorId, (int) $row->master_id)
+                : KanbanBalanceShikake::kunci($conveyorId, (int) $row->master_id);
 
             if (!$balance) {
                 continue;
@@ -797,9 +793,8 @@ class KanbanGeneratorService
             $oldSisa = (int) $balance->sisa;
             $newSisa = $oldSisa - (int) $row->delta;
 
-            if ($newSisa < 0 && $carryDeficit) {
-                // Verify ulang: kekurangan ini ditutup oleh generate ulang sesudahnya.
-                Log::info("KanbanGeneratorService: ledger reverse left a deficit; carried into regeneration", [
+            if ($newSisa < 0) {
+                Log::info("KanbanGeneratorService: ledger reverse left a deficit; covered by the next generation", [
                     'conveyor_id' => $conveyorId,
                     'item_type'   => $row->item_type,
                     'master_id'   => $row->master_id,
@@ -807,17 +802,6 @@ class KanbanGeneratorService
                     'delta'       => $row->delta,
                     'deficit'     => $newSisa,
                 ]);
-            } elseif ($newSisa < 0) {
-                // Unverify: other mutations (defect, later shifts) already consumed this
-                // generation's surplus. Clamp and flag it.
-                Log::warning("KanbanGeneratorService: ledger reverse would make sisa negative; clamped to 0", [
-                    'conveyor_id' => $conveyorId,
-                    'item_type'   => $row->item_type,
-                    'master_id'   => $row->master_id,
-                    'old_sisa'    => $oldSisa,
-                    'delta'       => $row->delta,
-                ]);
-                $newSisa = 0;
             }
 
             $balance->sisa = $newSisa;
@@ -959,57 +943,6 @@ class KanbanGeneratorService
     }
 
     /**
-     * Nolkan saldo yang masih negatif sesudah verify ulang.
-     *
-     * Kekurangan dari reverseBalanceForScheduleGroup(..., true) normalnya sudah tertutup
-     * oleh generate ulang. Yang masih tersisa berarti item itu tidak di-generate lagi
-     * (link assy berubah / kebutuhannya 0) — sama dengan perilaku lama, saldo dinolkan.
-     * Baris ledger shift ini ikut digeser supaya sisa_before + produced − kebutuhan =
-     * sisa_after tetap benar dan pembalikan berikutnya tetap tepat.
-     */
-    private function settleNegativeBalances(int $conveyorId, string $date, int $shift): void
-    {
-        $tipe = [
-            KanbanGenerationLog::TYPE_CIRCUIT => [KanbanBalanceCircuit::class, 'master_circuit_id'],
-            KanbanGenerationLog::TYPE_SHIKAKE => [KanbanBalanceShikake::class, 'master_shikake_id'],
-        ];
-
-        foreach ($tipe as $itemType => [$model, $key]) {
-            $negatif = $model::where('conveyor_id', $conveyorId)->where('sisa', '<', 0)->get();
-
-            foreach ($negatif as $balance) {
-                $kurang = -1 * (int) $balance->sisa;
-
-                $balance->sisa = 0;
-                $balance->save();
-
-                $ledger = KanbanGenerationLog::where('conveyor_id', $conveyorId)
-                    ->where('item_type', $itemType)
-                    ->where('master_id', $balance->{$key})
-                    ->whereDate('schedule_date', $date)
-                    ->where('shift', $shift)
-                    ->whereNull('generation_id')
-                    ->first();
-
-                if ($ledger) {
-                    $ledger->sisa_before += $kurang;
-                    $ledger->sisa_after  += $kurang;
-                    $ledger->save();
-                }
-
-                Log::warning("KanbanGeneratorService: deficit not covered by regeneration; balance set to 0", [
-                    'conveyor_id' => $conveyorId,
-                    'item_type'   => $itemType,
-                    'master_id'   => $balance->{$key},
-                    'deficit'     => $kurang,
-                    'date'        => $date,
-                    'shift'       => $shift,
-                ]);
-            }
-        }
-    }
-
-    /**
      * Jumlah kanban yang sudah diprint pada satu schedule group (conveyor + tanggal + shift).
      *
      * Kanban yang sudah tercetak sudah beredar dan di-cutting. Unverify / verify ulang
@@ -1053,9 +986,16 @@ class KanbanGeneratorService
             ->pluck('id');
 
         if ($scheduleIds->isNotEmpty()) {
-            AssyScheduleCircuit::whereIn('assy_schedule_id', $scheduleIds)->delete();
-            AssyScheduleShikake::whereIn('assy_schedule_id', $scheduleIds)->delete();
-            
+            // Verify pertama kali belum punya kanban. DELETE yang tidak menemukan baris tetap
+            // mengunci celah di ujung index (id jadwal baru selalu paling besar), sehingga dua
+            // conveyor yang diverifikasi bersamaan saling menunggu saat menambah kanban: deadlock,
+            // dan verify yang kalah gagal.
+            foreach ([AssyScheduleCircuit::class, AssyScheduleShikake::class] as $model) {
+                if ($model::whereIn('assy_schedule_id', $scheduleIds)->exists()) {
+                    $model::whereIn('assy_schedule_id', $scheduleIds)->delete();
+                }
+            }
+
             Log::info("KanbanGeneratorService: Cleared existing kanban data", [
                 'schedule_ids_count' => $scheduleIds->count()
             ]);

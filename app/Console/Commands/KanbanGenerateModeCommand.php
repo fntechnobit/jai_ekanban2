@@ -57,6 +57,15 @@ class KanbanGenerateModeCommand extends Command
             Carbon::parse($tanggal)->format('d-m-Y'), $sejak->format('H:i')
         ));
 
+        if ($halangan = $service->halanganPindahMode($conveyor, $mode, $sejak)) {
+            $this->error('Belum bisa dipindah:');
+            foreach ($halangan as $h) {
+                $this->line('  - ' . $h);
+            }
+
+            return self::FAILURE;
+        }
+
         if (!$this->option('apply')) {
             $this->warn('Pratinjau saja — tidak ada yang diubah. Tambahkan --apply untuk menerapkan.');
 

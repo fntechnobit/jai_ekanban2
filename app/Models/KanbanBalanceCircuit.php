@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @property \Carbon\Carbon|null $last_schedule_date
@@ -58,7 +59,7 @@ class KanbanBalanceCircuit extends Model
      */
     public static function findOrCreate(int $conveyorId, int $masterCircuitId): self
     {
-        return static::firstOrCreate(
+        $balance = static::firstOrCreate(
             [
                 'conveyor_id' => $conveyorId,
                 'master_circuit_id' => $masterCircuitId,
@@ -68,6 +69,21 @@ class KanbanBalanceCircuit extends Model
                 'last_nomor_urut' => 0,
             ]
         );
+
+        return DB::transactionLevel() > 0 ? static::kunci($conveyorId, $masterCircuitId) : $balance;
+    }
+
+    /**
+     * Saldo terbaru dengan barisnya dikunci sampai transaksi selesai. Semua penulis saldo
+     * (verifikasi, generate, batal, addition, defect) membaca lewat sini lalu menulis nilai
+     * mutlak: tanpa kunci, addition yang disimpan saat verifikasi berjalan (5-22 detik)
+     * tertimpa saldo lama. Dikunci lewat id supaya tidak mengunci celah index.
+     */
+    public static function kunci(int $conveyorId, int $masterCircuitId): ?self
+    {
+        $id = static::where('conveyor_id', $conveyorId)->where('master_circuit_id', $masterCircuitId)->value('id');
+
+        return $id ? static::whereKey($id)->lockForUpdate()->first() : null;
     }
     
     /**

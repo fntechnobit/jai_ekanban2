@@ -1360,11 +1360,15 @@ $(function () {
                                 scheduleVerificationTable.ajax.reload(null, false);
                                 Swal.fire({
                                     icon: 'warning',
-                                    title: 'Listing berubah — belum diverifikasi',
+                                    title: res.title || 'Listing berubah — belum diverifikasi',
                                     html: '<div class="text-start">' + escapeHtml(res.message) +
                                         htmlList(res.refresh && res.refresh.changes) + '</div>',
-                                    confirmButtonText: 'Muat jadwal terbaru'
+                                    confirmButtonText: res.selesai ? 'Tutup' : 'Muat jadwal terbaru'
                                 }).then(function() {
+                                    if (res.selesai) {
+                                        $('#verificationModal').modal('hide');
+                                        return;
+                                    }
                                     loadVerificationDetails(conveyorId, date, shift, false,
                                         res.refresh || { status: 'refreshed', message: res.message, changes: [] });
                                 });

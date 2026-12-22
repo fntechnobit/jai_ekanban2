@@ -86,9 +86,9 @@ class ScheduleCleanupService
             $query->where('conveyor_id', $conveyorId);
         }
 
-        $this->applyHasKanbanGuard($query); // never delete a schedule that has generated kanbans
-
-        $deletedCount = $query->delete();
+        // Baris yang sudah punya kanban dilewati hapusRencana. Dibaca dengan kunci supaya baris yang
+        // baru saja dibuat atau dikunci proses lain ikut terlihat.
+        $deletedCount = AssySchedule::hapusRencana($query->lockForUpdate()->pluck('id'));
         
         Log::info("Deleted unlocked schedules in range", [
             'start_date' => $startDate->format('Y-m-d'),

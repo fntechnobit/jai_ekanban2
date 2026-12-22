@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ArsipLog;
 use App\Models\AssySchedule;
 use App\Models\AssyScheduleCircuit;
 use App\Models\AssyScheduleShikake;
@@ -12,8 +13,10 @@ use App\Models\KanbanGeneration;
 use App\Models\KanbanGenerationLog;
 use App\Models\MasterConveyor;
 use App\Models\User;
+use App\Services\Schedule\AssyMasterChecker;
 use App\Services\Schedule\CoSequence;
 use App\Services\Schedule\ScheduleCleanupService;
+use App\Support\PrintBerjalan;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -37,6 +40,7 @@ class GenerateKanbanService
         private readonly CoSequence $sequence,
         private readonly KanbanGeneratorService $generator,
         private readonly ScheduleCleanupService $cleanup,
+        private readonly AssyMasterChecker $masterChecker,
     ) {
     }
 
@@ -46,6 +50,9 @@ class GenerateKanbanService
      *                            yang sama tidak membuat generate kedua
      * @param  bool    $allowPast hanya untuk uji pada data lama: izinkan CO yang jam
      *                            rakitnya sudah lewat
+     * @param  int|null $genTerakhir id generate terakhir conveyor ini menurut layar (0 = belum
+     *                            ada). Berbeda berarti PC lain sudah generate atau membatalkan
+     *                            sejak layar dimuat, dan isi CO di layar sudah tidak berlaku
      */
     public function generate(
         int $conveyorId,
@@ -55,7 +62,8 @@ class GenerateKanbanService
         array $items,
         string $token,
         User $user,
-        bool $allowPast = false
+        bool $allowPast = false,
+        ?int $genTerakhir = null
     ): array {
         if (!$user->isAdmin()) {
             return $this->gagal('Generate hanya untuk Super Admin dan Admin.');
@@ -92,7 +100,7 @@ class GenerateKanbanService
         }
 
         try {
-            return DB::transaction(function () use ($conveyorId, $date, $shift, $cutoff, $isi, $token, $user) {
+            return DB::transaction(function () use ($conveyorId, $date, $shift, $cutoff, $isi, $token, $user, $genTerakhir) {
                 // Generate, batal, dan pindah mode conveyor ini saling menunggu.
                 $conveyor = MasterConveyor::withoutGlobalScope('restrictedByArea')
                     ->whereKey($conveyorId)
@@ -103,6 +111,10 @@ class GenerateKanbanService
                     return $this->gagal('Conveyor tidak ditemukan.');
                 }
 
+                if ($tolak = $this->tolakSaatArsip()) {
+                    return $tolak;
+                }
+
                 $sudah = KanbanGeneration::where('request_token', $token)->first();
                 if ($sudah) {
                     return $this->hasil($sudah, true);
@@ -110,6 +122,12 @@ class GenerateKanbanService
 
                 if (!$conveyor->isPerCo()) {
                     return $this->gagal("{$conveyor->conveyor} masih memakai Schedule Verification.");
+                }
+
+                $kini = (int) KanbanGeneration::where('conveyor_id', $conveyor->id)->max('id');
+                if ($genTerakhir !== null && $kini !== $genTerakhir) {
+                    return $this->gagal("Isi {$conveyor->conveyor} berubah sejak halaman ini dimuat: ada generate atau pembatalan dari "
+                        . 'layar lain. Tidak ada yang di-generate; periksa isi terbaru lalu ulangi.', 'usang');
                 }
 
                 $listings = $this->saldo->listings($conveyor);
@@ -149,6 +167,12 @@ class GenerateKanbanService
                 }
 
                 $peringatan = $this->peringatanKapasitas($conveyor, $slot, array_sum($isi));
+
+                // Saldonya tetap keluar, tetapi tidak ada kanban yang terbit.
+                if ($tanpaMaster = $this->masterChecker->missing($conveyor->id, array_keys($isi))) {
+                    $peringatan[] = 'Assy tanpa master circuit/shikake di conveyor ini, jadi TIDAK ada kanbannya: '
+                        . implode(', ', $tanpaMaster) . '. Batalkan generate ini, lengkapi masternya, lalu generate lagi.';
+                }
                 $print      = CoSequence::printSlot($urutan, $key);
 
                 $generation = KanbanGeneration::create([
@@ -175,7 +199,10 @@ class GenerateKanbanService
                         AssySchedule::create([
                             'schedule'             => $date,
                             'conveyor_id'          => $conveyor->id,
-                            'listing_id'           => $l->id,
+                            // Sumber saldo pindahan (sisa listing yang sudah diarsip) tidak
+                            // punya listing; keluarnya dicatat lewat saldo_pindahan_id.
+                            'listing_id'           => $l->pindahan_id ? null : $l->id,
+                            'saldo_pindahan_id'    => $l->pindahan_id,
                             'shift'                => $shift,
                             'cutoff'               => $cutoff,
                             'generation_id'        => $generation->id,
@@ -274,6 +301,10 @@ class GenerateKanbanService
 
             if (!$conveyor) {
                 return $this->gagal('Conveyor tidak ditemukan.');
+            }
+
+            if ($tolak = $this->tolakSaatArsip()) {
+                return $tolak;
             }
 
             if (!$conveyor->isPerCo()) {
@@ -377,6 +408,19 @@ class GenerateKanbanService
                     return $this->gagal('Generate tidak ditemukan; mungkin sudah dibatalkan.');
                 }
 
+                if ($tolak = $this->tolakSaatArsip()) {
+                    return $tolak;
+                }
+
+                // Generate sebelum batas arsip sebagian datanya (kanban atau ledger) sudah
+                // dipindah ke file arsip: membatalkannya akan membalik sisa lot dengan data yang
+                // tidak lengkap.
+                $batasArsip = ArsipLog::batasBerlaku();
+                if ($batasArsip && $generation->schedule_date->format('Y-m-d') < $batasArsip) {
+                    return $this->gagal('Generate ini sebelum batas arsip ' . Carbon::parse($batasArsip)->format('d-m-Y')
+                        . ' dan datanya sudah diarsip; tidak bisa dibatalkan. Koreksi lewat Defect atau Addition.');
+                }
+
                 $terakhir = (int) KanbanGeneration::where('conveyor_id', $conveyor->id)->max('id');
                 if ($generation->id !== $terakhir) {
                     return $this->gagal("Hanya generate terakhir {$conveyor->conveyor} yang bisa dibatalkan.");
@@ -390,6 +434,13 @@ class GenerateKanbanService
                         . 'dibatalkan. Koreksi lewat Defect atau Addition.', 'printed');
                 }
 
+                // Tiket yang sedang dicetak belum berstatus printed (lihat PrintBerjalan).
+                $sedangDicetak = fn (string $sejak) => "Kanban dari generate ini sedang dicetak di salah satu PC (mulai {$sejak}), jadi "
+                    . 'belum bisa dibatalkan. Bila ternyata tidak ada yang mencetak, coba lagi ' . PrintBerjalan::MENIT . ' menit sesudah jam itu.';
+                if ($sejak = PrintBerjalan::sejak($jadwal)) {
+                    return $this->gagal($sedangDicetak($sejak), 'printed');
+                }
+
                 // Kanban lain yang menempel di jadwal ini (mestinya tidak ada) tidak boleh ikut terhapus.
                 $asing = $this->hitungKanban($jadwal, fn ($q) => $q->where(fn ($w) => $w->whereNull('generation_id')->orWhere('generation_id', '!=', $generation->id)));
                 if ($asing > 0) {
@@ -398,27 +449,16 @@ class GenerateKanbanService
 
                 foreach (KanbanGenerationLog::where('generation_id', $generation->id)->get() as $row) {
                     $balance = $row->item_type === KanbanGenerationLog::TYPE_CIRCUIT
-                        ? KanbanBalanceCircuit::where('conveyor_id', $conveyor->id)->where('master_circuit_id', $row->master_id)->first()
-                        : KanbanBalanceShikake::where('conveyor_id', $conveyor->id)->where('master_shikake_id', $row->master_id)->first();
+                        ? KanbanBalanceCircuit::kunci($conveyor->id, (int) $row->master_id)
+                        : KanbanBalanceShikake::kunci($conveyor->id, (int) $row->master_id);
 
                     if (!$balance) {
                         continue;
                     }
 
-                    $baru = (int) $balance->sisa - (int) $row->delta;
-                    if ($baru < 0) {
-                        // Sisa lot generate ini sudah terpakai mutasi lain (mis. defect).
-                        Log::warning('Batal generate: sisa lot dibalik menjadi minus, dinolkan', [
-                            'generation_id' => $generation->id,
-                            'item_type'     => $row->item_type,
-                            'master_id'     => $row->master_id,
-                            'sisa'          => $balance->sisa,
-                            'delta'         => $row->delta,
-                        ]);
-                        $baru = 0;
-                    }
-
-                    $balance->sisa = $baru;
+                    // Bisa minus bila sisa lot generate ini sudah terpakai mutasi lain (mis. defect):
+                    // kekurangannya ditutup generate berikutnya (lihat reverseBalanceForScheduleGroup).
+                    $balance->sisa = (int) $balance->sisa - (int) $row->delta;
                     $balance->save();
                 }
 
@@ -427,6 +467,12 @@ class GenerateKanbanService
                 KanbanGenerationLog::where('generation_id', $generation->id)->delete();
                 AssySchedule::where('generation_id', $generation->id)->delete();
                 $generation->delete();
+
+                // Diperiksa sekali lagi: izin cetak bisa diberikan selama penghapusan di atas. Dilempar
+                // sebagai exception supaya penghapusannya dibatalkan.
+                if ($sejak = PrintBerjalan::sejak($jadwal, true)) {
+                    throw new \RuntimeException($sedangDicetak($sejak));
+                }
 
                 Log::info('Batal generate kanban per CO', [
                     'generation_id' => $generation->id,
@@ -454,6 +500,56 @@ class GenerateKanbanService
     }
 
     /**
+     * Alasan mode conveyor belum boleh dipindah: shift atau sisa listing yang sesudah pindah tidak
+     * bisa diproses jalur mana pun. Mode berlaku seketika, $since hanya awal hitungan saldo.
+     *
+     * @return array<int, string>  kosong = boleh
+     */
+    public function halanganPindahMode(MasterConveyor $conveyor, string $mode, Carbon $since): array
+    {
+        if ($conveyor->generate_mode === $mode) {
+            return ["{$conveyor->conveyor} sudah memakai mode {$mode}"
+                . ($conveyor->generate_mode_since ? ' sejak ' . Carbon::parse($conveyor->generate_mode_since)->format('d-m-Y H:i') : '') . '. '
+                . ($mode === MasterConveyor::MODE_PER_CO ? 'Mengulang perintah ini dengan tanggal lain akan membuang saldo sebelum tanggal itu, jadi ditolak.' : 'Tidak ada yang diubah.')];
+        }
+
+        $nama    = fn (string $tgl, int $shift) => "S{$shift} " . Carbon::parse($tgl)->format('d-m-Y');
+        $belumLewat = fn (string $tgl, int $shift) => CoSequence::endsAt($tgl, $shift, 5)->gt(now());
+        $perShift = fn ($query) => $query->where('conveyor_id', $conveyor->id)
+            ->where('schedule', '>=', now()->subDay()->format('Y-m-d'))
+            ->groupByRaw('DATE(schedule), shift')
+            ->selectRaw('DATE(schedule) AS tgl, shift, SUM(qty) AS qty')
+            ->orderByRaw('DATE(schedule), shift')
+            ->toBase()->get()
+            ->filter(fn ($r) => $belumLewat($r->tgl, (int) $r->shift));
+
+        if ($mode === MasterConveyor::MODE_PER_CO) {
+            // Shift sebelum $since yang belum diverifikasi: verifikasi menolak conveyor per CO, dan
+            // listing-nya sebelum awal saldo.
+            $pending = $perShift(AssySchedule::where('is_lock', 0)->whereNull('generation_id'))
+                ->filter(fn ($r) => CoSequence::startsAt($r->tgl, (int) $r->shift, 1)->lt($since));
+
+            return $pending->map(fn ($r) => $nama($r->tgl, (int) $r->shift) . " ({$r->qty} pcs) belum diverifikasi. Verifikasi dulu, lalu ulangi perintah ini.")->values()->all();
+        }
+
+        // Kembali ke verifikasi: hari yang sudah berisi generate per CO tidak bisa diverifikasi lagi,
+        // jadi sisa listing sampai hari itu harus dihabiskan (atau generate-nya dibatalkan) dulu.
+        $berisi = $perShift(AssySchedule::whereNotNull('generation_id'));
+        if ($berisi->isEmpty()) {
+            return [];
+        }
+
+        $sampai = $berisi->max('tgl');
+        $sisa   = $this->saldo->listings($conveyor)->filter(fn ($l) => $l->date <= $sampai)->groupBy('assy')->map(fn ($g) => $g->sum('sisa'))->filter(fn ($q) => $q > 0);
+
+        return $sisa->isEmpty() ? [] : [
+            $berisi->map(fn ($r) => $nama($r->tgl, (int) $r->shift))->implode(', ') . ' sudah berisi generate per CO sehingga tidak bisa diverifikasi, padahal masih ada '
+            . $sisa->sum() . ' pcs listing sampai ' . Carbon::parse($sampai)->format('d-m-Y') . ' yang belum di-generate (' . $sisa->map(fn ($q, $a) => "{$a} {$q}")->implode(', ') . '). '
+            . 'Generate dulu sisanya, atau batalkan generate yang belum diprint, lalu ulangi perintah ini.',
+        ];
+    }
+
+    /**
      * Pindahkan conveyor ke generate per CO atau kembali ke verifikasi.
      *
      * Ke per_co: jadwal rencana yang belum diverifikasi mulai tanggal pindah dihapus;
@@ -477,6 +573,14 @@ class GenerateKanbanService
 
             if (!$conveyor) {
                 return $this->gagal('Conveyor tidak ditemukan.');
+            }
+
+            if ($tolak = $this->tolakSaatArsip()) {
+                return $tolak;
+            }
+
+            if ($halangan = $this->halanganPindahMode($conveyor, $mode, $since)) {
+                return $this->gagal(implode(' ', $halangan));
             }
 
             $dihapus = 0;
@@ -562,5 +666,20 @@ class GenerateKanbanService
     private function gagal(string $pesan, ?string $kode = null): array
     {
         return ['success' => false, 'code' => $kode, 'message' => $pesan];
+    }
+
+    /**
+     * Selama arsip berjalan saldo sedang dipindahkan ke saldo pindahan: generate, batal,
+     * isian, dan pindah mode menunggu sampai selesai. Dipanggil sesudah conveyor dikunci,
+     * sehingga generate yang sudah berjalan selesai lebih dulu sebelum arsip menghitung saldo.
+     */
+    private function tolakSaatArsip(): ?array
+    {
+        $arsip = ArsipLog::berjalan();
+
+        return $arsip
+            ? $this->gagal('Arsip data bulanan sedang berjalan (sejak ' . $arsip->mulai_at?->format('H:i')
+                . '). Coba lagi beberapa menit lagi.', 'arsip')
+            : null;
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ArsipLog;
 use App\Models\Listing;
 use App\Models\ListingStage;
 use App\Models\MasterConveyor;
@@ -60,6 +61,9 @@ class ListingSyncService
 {
     /** Field yang menentukan isi jadwal; perubahan di sini pada baris terkunci dilaporkan. */
     private const SCHEDULE_FIELDS = ['seq', 'assycode', 'assy', 'qty'];
+
+    /** @var array<string, string>|null  conveyor per CO => tanggal listing pertama yang dihitung */
+    private ?array $sejakPerCo = null;
 
     public function __construct(
         private readonly ListingSourceInterface $source,
@@ -137,12 +141,85 @@ class ListingSyncService
      */
     public function compare(ListingFetchResult $fetched, Carbon $from, Carbon $to): array
     {
+        // Saringan arsip yang sama dengan applyFetched(): tanpa ini pemeriksaan kesegaran
+        // melihat "perubahan" pada listing yang memang sengaja dilewati, lalu menyinkron ulang
+        // setiap kali layar verifikasi dibuka.
+        [$incoming, $from] = $this->saringArsip($this->keyIncoming($fetched), $from->copy()->startOfDay());
+
         return $this->reconcile(
-            $this->keyIncoming($fetched),
-            $from->copy()->startOfDay(),
+            $incoming,
+            $from,
             $to->copy()->endOfDay(),
             $fetched->scopeConveyors
         );
+    }
+
+    /**
+     * Saring hasil SIREP terhadap arsip 1 bulan (ArsipService).
+     *
+     * - Listing sebelum batas arsip sudah dipindahkan ke file arsip (dan sisa saldonya ke
+     *   saldo pindahan). Menariknya lagi membuatnya masuk tanpa catatan keluar, sehingga saldo
+     *   generate per CO menjadi ganda; menghapusnya merusak listing lama yang sengaja ditahan
+     *   karena masih dipakai jadwal sesudah batas. Rentang itu tidak disentuh sama sekali.
+     * - Listing SIREP yang sudah diarsip (penanda listing_arsip: sudah diproduksi, atau sisanya
+     *   dibawa ke saldo pindahan) lalu dipindah PPC ke tanggal sesudah batas ditolak, sama seperti
+     *   listing terlindung yang dipindah (planMoves). Hanya bila TIDAK ada baris aktif dengan id
+     *   SIREP yang sama: kalau ada, planMoves yang memutuskan seperti biasa.
+     *
+     * @param  array<string, array<string, mixed>>  $incoming
+     * @return array{0: array<string, array<string, mixed>>, 1: Carbon, 2: int}  [incoming, from, jumlah ditolak]
+     */
+    private function saringArsip(array $incoming, Carbon $from): array
+    {
+        $batas = ArsipLog::batasBerlaku();
+        if (!$batas) {
+            return [$incoming, $from, 0];
+        }
+
+        $mulai = Carbon::parse($batas)->startOfDay();
+        if ($from->lt($mulai)) {
+            $from = $mulai;
+        }
+        $incoming = array_filter(
+            $incoming,
+            fn ($a) => substr((string) ($a['listing_date_time'] ?? ''), 0, 10) >= $batas
+        );
+
+        $perSumber = [];
+        foreach ($incoming as $a) {
+            if ((int) ($a['id_listing'] ?? 0) > 0) {
+                $perSumber[$this->adapter->sourceOf($a)][] = (int) $a['id_listing'];
+            }
+        }
+        $tolak = [];
+        foreach ($perSumber as $sumber => $ids) {
+            foreach (array_chunk(array_values(array_unique($ids)), 1000) as $potong) {
+                $tertanda = DB::table('listing_arsip')->where('source', $sumber)->whereIn('id_listing', $potong)
+                    ->pluck('id_listing')->map(fn ($v) => (int) $v)->all();
+                if ($tertanda === []) {
+                    continue;
+                }
+                $aktif = array_flip(ListingStage::where('source', $sumber)->whereIn('id_listing', $tertanda)
+                    ->pluck('id_listing')->map(fn ($v) => (int) $v)->all());
+                foreach ($tertanda as $id) {
+                    if (!isset($aktif[$id])) {
+                        $tolak[$sumber . '|' . $id] = true;
+                    }
+                }
+            }
+        }
+
+        if ($tolak === []) {
+            return [$incoming, $from, 0];
+        }
+
+        $sebelum  = count($incoming);
+        $incoming = array_filter(
+            $incoming,
+            fn ($a) => !isset($tolak[$this->adapter->sourceOf($a) . '|' . (int) ($a['id_listing'] ?? 0)])
+        );
+
+        return [$incoming, $from, $sebelum - count($incoming)];
     }
 
     /**
@@ -157,9 +234,10 @@ class ListingSyncService
     {
         $from     = $from->copy()->startOfDay();
         $to       = $to->copy()->endOfDay();
-        $incoming = $this->keyIncoming($fetched);
         $errors   = $fetched->errors;
         $plan     = null;
+
+        [$incoming, $from, $diarsip] = $this->saringArsip($this->keyIncoming($fetched), $from);
 
         try {
             DB::transaction(function () use ($incoming, $from, $to, $fetched, &$plan) {
@@ -222,6 +300,10 @@ class ListingSyncService
                 'message' => 'Sinkronisasi gagal: ' . $e->getMessage(),
                 'errors'  => array_merge($errors, [$e->getMessage()]),
             ];
+        }
+
+        if ($diarsip > 0) {
+            $plan['warnings'][] = "{$diarsip} listing SIREP sudah diarsip (lebih dari 1 bulan lalu) lalu muncul lagi di tanggal baru; diabaikan supaya qty-nya tidak terhitung dua kali.";
         }
 
         $inserted = count($plan['insert']);
@@ -355,6 +437,7 @@ class ListingSyncService
      */
     private function reconcile(array $incoming, Carbon $from, Carbon $to, ?array $scopeConveyors): array
     {
+        $this->sejakPerCo = null;
         ['keyed' => $existing, 'duplicates' => $duplicates] = $this->existingInScope($from, $to, $scopeConveyors);
 
         $plan = [
@@ -425,6 +508,7 @@ class ListingSyncService
             $this->planDeletions($missing, $existing, $incoming, $plan);
         }
 
+        $this->holdSlotConflicts($plan);
         $this->dropSlotConflicts($plan);
 
         return $plan;
@@ -508,6 +592,89 @@ class ListingSyncService
         }
 
         $plan['insert'] = $sisa;
+    }
+
+    /**
+     * Pembaruan yang posisi barunya (uq_listing_stage) masih dipegang baris staging lain sesudah
+     * rencana dijalankan. Contoh: DZP8 seq 1 dibatalkan di SIREP tetapi jadwalnya sudah terkunci
+     * sehingga barisnya tetap ada, lalu DZP8 yang lain naik dari seq 2 ke seq 1. Menulisnya
+     * menabrak index unik dan membatalkan sinkron SEMUA conveyor, berulang di setiap sinkron.
+     *
+     * Baris itu ditahan di seq lamanya dan isi lainnya tetap diperbarui; seq hanya menentukan
+     * urutan. Bila assy code atau shift-nya juga berubah, seluruh pembaruannya ditahan.
+     */
+    private function holdSlotConflicts(array &$plan): void
+    {
+        $posisi = fn (array $u) => $this->slotOf($u['attributes'] + ['source' => $u['stage']->source]);
+        $pindah = array_filter($plan['update'], fn ($u) => $posisi($u) !== $this->slotOf($u['stage']->getAttributes()));
+
+        if ($pindah === []) {
+            return;
+        }
+
+        $dihapus    = array_fill_keys(array_map(fn ($stage) => $stage->id, $plan['delete']), true);
+        $diperbarui = array_fill_keys(array_map(fn ($u) => $u['stage']->id, $plan['update']), true);
+
+        // Posisi yang dipegang baris yang tidak bergerak (termasuk di luar lingkup sinkron).
+        $tetap = [];
+        foreach (ListingStage::query()
+            ->whereIn('listing_date_time', array_unique(array_map(fn ($u) => Carbon::parse($u['attributes']['listing_date_time'])->format('Y-m-d H:i:s'), $pindah)))
+            ->whereIn(DB::raw('TRIM(conveyor)'), array_unique(array_map(fn ($u) => trim((string) $u['attributes']['conveyor']), $pindah)))
+            ->get() as $stage) {
+            if (!isset($dihapus[$stage->id]) && !isset($diperbarui[$stage->id])) {
+                $tetap[$this->slotOf($stage->getAttributes())] = true;
+            }
+        }
+
+        // Menahan satu baris mengembalikannya ke posisi lama, yang mungkin sedang dituju baris
+        // lain: diulang sampai tidak ada yang bertabrakan. Setiap putaran menahan satu baris.
+        do {
+            $bentrok = null;
+            $terisi  = $tetap;
+
+            // Baris yang tidak pindah posisi memegang tempatnya lebih dulu.
+            foreach ($plan['update'] as $u) {
+                if ($posisi($u) === $this->slotOf($u['stage']->getAttributes())) {
+                    $terisi[$posisi($u)] = true;
+                }
+            }
+            foreach ($plan['update'] as $i => $u) {
+                if ($posisi($u) === $this->slotOf($u['stage']->getAttributes())) {
+                    continue;
+                }
+                if (isset($terisi[$posisi($u)])) {
+                    $bentrok = $i;
+                    break;
+                }
+                $terisi[$posisi($u)] = true;
+            }
+
+            if ($bentrok !== null) {
+                $u     = $plan['update'][$bentrok];
+                $stage = $u['stage'];
+                $hanyaSeq = !isset($u['fields']['assycode'])
+                    && (int) ($u['attributes']['shift'] ?? 0) === (int) $stage->shift;
+
+                $plan['warnings'][] = $this->labelListing($stage->assy, $stage)
+                    . ': seq ' . (int) $stage->seq . ' di SIREP menjadi ' . (int) $u['attributes']['seq']
+                    . ', tetapi posisi itu masih dipakai listing lain dengan assy code yang sama'
+                    . ($hanyaSeq ? '. Urutannya dibiarkan, isi lainnya tetap diperbarui.' : '. Perubahannya belum diterapkan. Mohon periksa listing ganda di SIREP.');
+
+                if ($hanyaSeq) {
+                    $u['attributes']['seq'] = $stage->seq;
+                    unset($u['fields']['seq']);
+                }
+                if (!$hanyaSeq || $u['fields'] === []) {
+                    unset($plan['update'][$bentrok]);
+                    $tetap[$this->slotOf($stage->getAttributes())] = true;
+                    $plan['skipped']++;
+                } else {
+                    $plan['update'][$bentrok] = $u;
+                }
+            }
+        } while ($bentrok !== null);
+
+        $plan['update'] = array_values($plan['update']);
     }
 
     /**
@@ -597,6 +764,10 @@ class ListingSyncService
      * listing itu sudah dijadwalkan dan dikunci di tempat lamanya, dan menambahkannya lagi
      * berarti memproduksinya dua kali.
      *
+     * Conveyor per CO kebalikannya: saldonya qty listing dikurangi yang sudah di-generate, jadi
+     * baris lama dinolkan dan baris baru ditambahkan penuh. Kalau tidak, qty-nya hilang begitu
+     * tanggal lamanya keluar dari rentang sinkron.
+     *
      * @param  array<string, array<string, mixed>>  $baru     Baris masuk tanpa padanan kunci
      * @param  array<int, bool>                     $sudahDiputuskan  Diisi id staging yang sudah diputuskan nasibnya
      */
@@ -639,7 +810,9 @@ class ListingSyncService
                 $sudahDiputuskan[$stage->id] = true;
             }
 
-            if ($terlindung !== []) {
+            $diSaldo = array_filter($terlindung, fn ($stage) => $this->dihitungPerCo($stage));
+
+            if (count($diSaldo) < count($terlindung)) {
                 $asal = reset($terlindung);
                 $plan['warnings'][] = $this->labelListing($asal->assy, $asal)
                     . " dipindah PPC ke {$tujuan} setelah jadwalnya diverifikasi. Listing tetap di tempat lama "
@@ -647,7 +820,11 @@ class ListingSyncService
                 continue;
             }
 
-            foreach ($lama as $stage) {
+            foreach ($diSaldo as $stage) {
+                $this->nolkan($stage, "dipindah PPC ke {$tujuan}", $plan);
+            }
+
+            foreach (array_diff_key($lama, $diSaldo) as $stage) {
                 $plan['delete'][]          = $stage;
                 $plan['moved'][$stage->id] = "dipindah PPC ke {$tujuan}";
             }
@@ -720,7 +897,14 @@ class ListingSyncService
             }
 
             foreach ($stages as $stage) {
-                if ($this->isProtected($stage)) {
+                $terlindung = $this->isProtected($stage);
+
+                if ($terlindung && $this->dihitungPerCo($stage)) {
+                    $this->nolkan($stage, 'dibatalkan atau dipindah di SIREP', $plan);
+                    continue;
+                }
+
+                if ($terlindung) {
                     $plan['warnings'][] = $this->labelListing($stage->assy, $stage)
                         . ' sudah dibatalkan di SIREP tetapi jadwalnya sudah terkunci atau kanbannya '
                         . 'sudah tercetak — tidak dihapus.';
@@ -801,6 +985,46 @@ class ListingSyncService
         }
 
         MasterConveyor::whereIn('conveyor', $names)->orderBy('id')->lockForUpdate()->get(['id']);
+    }
+
+    /**
+     * Baris yang qty-nya ikut hitungan saldo generate per CO: milik conveyor per CO dan
+     * bertanggal sejak conveyor itu pindah mode (lihat SaldoService::fromDate).
+     */
+    private function dihitungPerCo(ListingStage $stage): bool
+    {
+        $this->sejakPerCo ??= MasterConveyor::withoutGlobalScope('restrictedByArea')
+            ->where('generate_mode', MasterConveyor::MODE_PER_CO)
+            ->get()
+            ->mapWithKeys(fn ($c) => [trim((string) $c->conveyor) => app(SaldoService::class)->fromDate($c)])
+            ->all();
+
+        $sejak = $this->sejakPerCo[trim((string) $stage->conveyor)] ?? null;
+
+        return $sejak !== null && Carbon::parse($stage->listing_date_time)->format('Y-m-d') >= $sejak;
+    }
+
+    /**
+     * Permintaan listing per CO yang sudah di-generate tidak berlaku lagi di tempat ini. Barisnya
+     * tetap ada karena dipakai jadwal, tetapi qty-nya 0, sehingga yang sudah keluar mengurangi
+     * generate berikutnya untuk assy yang sama.
+     */
+    private function nolkan(ListingStage $stage, string $sebab, array &$plan): void
+    {
+        if ((int) $stage->qty === 0) {
+            return;
+        }
+
+        $plan['update'][] = [
+            'stage'      => $stage,
+            'attributes' => array_intersect_key($stage->getAttributes(), array_flip(
+                ['listing_date_time', 'conveyor', 'assycode', 'shift', 'seq', 'source']
+            )) + ['qty' => 0],
+            'fields'     => ['qty' => [$stage->qty, 0]],
+            'protected'  => true,
+        ];
+        $plan['warnings'][] = $this->labelListing($stage->assy, $stage) . " {$sebab} sesudah di-generate. "
+            . 'Qty-nya di sini dijadikan 0; yang sudah di-generate mengurangi generate berikutnya untuk assy ini.';
     }
 
     /**

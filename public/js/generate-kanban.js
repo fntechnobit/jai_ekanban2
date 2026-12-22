@@ -515,6 +515,8 @@
         kunci(true);
         var hasil = { ok: 0, kc: 0, ks: 0, pcs: 0, warn: [], gagal: [] };
         var cvGagal = {};
+        // Id generate terakhir per CV: dari halaman, lalu dari hasil baris sebelumnya di daftar ini.
+        var genTerakhir = {};
         var i = 0;
         var JUDUL = 'Generate kanban';
 
@@ -532,10 +534,12 @@
             tokens[sig] = tokens[sig] || token();
             loading(JUDUL, 'Generate ' + i + ' dari ' + list.length + ': <b>' + esc(r.cv) + ' ' + esc(nama(r.slot)) + '</b> (' + f(r.qty_pending) + ' pcs)',
                 list.length > 1 ? Math.round((i - 1) / list.length * 100) : null);
-            kirim('POST', R.generate, { conveyor_id: r.cv_id, key: r.slot.key, items: items, token: tokens[sig] })
+            if (genTerakhir[r.cv_id] === undefined) genTerakhir[r.cv_id] = r.gen_terakhir || 0;
+            kirim('POST', R.generate, { conveyor_id: r.cv_id, key: r.slot.key, items: items, token: tokens[sig], gen_terakhir: genTerakhir[r.cv_id] })
                 .done(function (res) {
                     delete tokens[sig];
                     var d = res.data || {};
+                    if (d.generation_id) genTerakhir[r.cv_id] = d.generation_id;
                     hasil.ok++;
                     hasil.kc += d.circuit_count || 0;
                     hasil.ks += d.shikake_count || 0;

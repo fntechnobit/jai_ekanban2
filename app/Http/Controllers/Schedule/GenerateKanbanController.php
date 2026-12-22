@@ -100,6 +100,7 @@ class GenerateKanbanController extends Controller
             'items'       => 'required|array|min:1',
             'items.*'     => 'required|integer|min:0',
             'token'       => 'required|string|max:64',
+            'gen_terakhir' => 'nullable|integer|min:0',
         ]);
 
         if (!$this->bolehLihat((int) $data['conveyor_id'])) {
@@ -108,7 +109,8 @@ class GenerateKanbanController extends Controller
 
         [$date, $shift, $cutoff] = $this->slot($data['key']);
         $hasil = $this->service->generate(
-            (int) $data['conveyor_id'], $date, $shift, $cutoff, $data['items'], $data['token'], $request->user()
+            (int) $data['conveyor_id'], $date, $shift, $cutoff, $data['items'], $data['token'], $request->user(),
+            false, isset($data['gen_terakhir']) ? (int) $data['gen_terakhir'] : null
         );
 
         return $this->balas($hasil);

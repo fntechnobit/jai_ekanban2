@@ -158,4 +158,26 @@ class CoPlannerTest extends TestCase
 
         $this->assertSame(['listing_id' => null, 'assy' => 'A', 'date' => null, 'qty' => 5], end($plan['drafts']['2026-12-21|1|1']));
     }
+
+    public function test_sisa_minus_ditutup_dari_listing_tertua_assy_yang_sama(): void
+    {
+        // Listing 1: SIREP mengurangi qty sesudah di-generate, sisanya -22.
+        $listings = $this->listing([
+            [1, 'A', '2026-12-21', -22],
+            [2, 'A', '2026-12-22', 30],
+            [3, 'B', '2026-12-22', 10],
+            [4, 'A', '2026-12-23', 20],
+        ]);
+        $hasil = $this->planner->plan($this->urutan($this->listing([[2, 'A', '2026-12-22', 30], [3, 'B', '2026-12-22', 10], [4, 'A', '2026-12-23', 20]])), $listings);
+
+        $saran = [];
+        foreach ($hasil['slots'] as $rows) {
+            foreach ($rows as $r) {
+                $saran[$r['listing_id']] = ($saran[$r['listing_id']] ?? 0) + $r['qty'];
+            }
+        }
+
+        // Saldo A = -22 + 30 + 20 = 28, jadi listing 2 hanya menyarankan 8.
+        $this->assertSame([2 => 8, 3 => 10, 4 => 20], $saran);
+    }
 }

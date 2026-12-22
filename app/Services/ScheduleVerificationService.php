@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ArsipLog;
 use App\Models\AssySchedule;
 use App\Models\AssyScheduleCircuit;
 use App\Models\AssyScheduleShikake;
@@ -13,6 +14,7 @@ use App\Services\Schedule\ShiftCapacityCalculator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use App\Support\PrintBerjalan;
 use Carbon\Carbon;
 
 class ScheduleVerificationService
@@ -75,6 +77,28 @@ class ScheduleVerificationService
         return md5($rows->map(fn ($r) => implode(':', [
             $r->id, (int) $r->seq, (int) $r->qty, trim((string) $r->assycode), trim((string) $r->assy),
         ]))->implode('|'));
+    }
+
+    /**
+     * Sidik jari yang dipegang form verifikasi: listing hari itu DAN isi shift yang tampil.
+     *
+     * Listing saja tidak cukup: verify shift lain bisa menarik item dari shift ini, dan form
+     * yang dibuka sebelumnya akan mengunci item itu sekali lagi. Isi dibandingkan per listing,
+     * bukan per id baris, karena generate otomatis menulis ulang baris pending dengan isi sama.
+     */
+    public function shiftToken(MasterConveyor $conveyor, $date, $shift): string
+    {
+        $isi = AssySchedule::where('conveyor_id', $conveyor->id)
+            ->whereDate('schedule', Carbon::parse($date)->format('Y-m-d'))
+            ->where('shift', $shift)
+            ->whereNull('generation_id')
+            ->get(['listing_id', 'assy', 'qty'])
+            ->groupBy(fn ($r) => (int) $r->listing_id . ':' . trim((string) $r->assy))
+            ->map(fn ($g) => (int) $g->sum('qty'))
+            ->sortKeys();
+
+        return md5($this->listingToken($conveyor->conveyor, $date) . '#'
+            . $isi->map(fn ($qty, $k) => "{$k}={$qty}")->implode('|'));
     }
 
     /**
@@ -179,6 +203,63 @@ class ScheduleVerificationService
             $sirepMap[$row->d . '|' . $row->conveyor_id] = $row;
         }
 
+        // --- Step 3d: listing hari ini dan sesudahnya yang belum dipegang jadwal mana pun ---
+        // Dihitung per listing terhadap jadwal di tanggal berapa pun, karena verify bisa menarik
+        // item ke tanggal lain. Conveyor per CO tidak ikut: sisanya memang menunggu CO berikutnya.
+        $belumMap = [];
+        $sejak = max($start->format('Y-m-d'), Carbon::today()->format('Y-m-d'));
+        if ($sejak <= $end->format('Y-m-d')) {
+            $belumQuery = DB::table('listing_stage AS ls')
+                ->join('master_conveyor AS mc', 'mc.conveyor', '=', 'ls.conveyor')
+                ->whereNull('mc.deleted_at')
+                ->where('mc.is_active', 1)
+                ->where('mc.generate_mode', MasterConveyor::MODE_VERIFIKASI)
+                ->whereBetween('ls.listing_date_time', [$sejak . ' 00:00:00', $end->format('Y-m-d') . ' 23:59:59'])
+                ->whereNotNull('ls.assy')->where('ls.assy', '!=', '')
+                ->where('ls.qty', '>', 0)
+                ->when($conveyorId, fn ($q) => $q->where('mc.id', $conveyorId))
+                ->orderBy('ls.listing_date_time')->orderBy('ls.id')
+                ->selectRaw('DATE(ls.listing_date_time) AS d, mc.id AS conveyor_id, ls.conveyor, ls.assy, GREATEST(0, ls.qty - COALESCE('
+                    . '(SELECT SUM(a.qty) FROM assy_schedule a WHERE a.listing_id = ls.id), 0)) AS sisa');
+
+            $belum = $belumQuery->get()->filter(fn ($row) => (int) $row->sisa > 0);
+
+            // Yang sudah dimasukkan lewat Listing Manual di hari sesudahnya tidak dihitung lagi. Kalau
+            // tetap tampil, shift berikutnya memasukkannya sekali lagi. Patokannya waktu verifikasi
+            // hari itu, bukan waktu listing terakhir berubah: PPC sering menyunting seq atau carline.
+            $diverifikasi = $belum->isEmpty() ? collect() : DB::table('assy_schedule')
+                ->whereIn('conveyor_id', $belum->pluck('conveyor_id')->unique()->values())
+                ->whereBetween('schedule', [$belum->min('d') . ' 00:00:00', $belum->max('d') . ' 23:59:59'])
+                ->where('is_lock', '!=', 0)
+                ->groupByRaw('DATE(schedule), conveyor_id')
+                ->get([DB::raw('DATE(schedule) AS d'), 'conveyor_id', DB::raw('MAX(verified_at) AS sejak')])
+                ->mapWithKeys(fn ($r) => ["{$r->d}|{$r->conveyor_id}" => $r->sejak]);
+            $pengganti = $belum->isEmpty() ? collect() : DB::table('listing_stage')
+                ->where('source', 'manual')
+                ->whereIn('conveyor', $belum->pluck('conveyor')->unique()->values())
+                ->where('listing_date_time', '>', $sejak . ' 23:59:59')
+                ->orderBy('listing_date_time')
+                ->get(['conveyor', 'assy', 'qty', 'created_at', DB::raw('DATE(listing_date_time) AS d')])
+                ->each(fn ($m) => $m->sisa = (int) $m->qty)
+                ->groupBy(fn ($m) => trim((string) $m->conveyor) . '|' . trim((string) $m->assy));
+
+            foreach ($belum as $row) {
+                $sisa = (int) $row->sisa;
+                foreach ($pengganti->get(trim((string) $row->conveyor) . '|' . trim((string) $row->assy), []) as $m) {
+                    $sejakVerify = $diverifikasi->get($row->d . '|' . $row->conveyor_id);
+                    if ($m->d > $row->d && $sejakVerify !== null && $m->created_at >= $sejakVerify) {
+                        $pakai    = min($sisa, $m->sisa);
+                        $sisa    -= $pakai;
+                        $m->sisa -= $pakai;
+                    }
+                }
+                if ($sisa > 0) {
+                    $k = $row->d . '|' . $row->conveyor_id;
+                    $belumMap[$k] = ($belumMap[$k] ?? 0) + $sisa;
+                }
+            }
+        }
+
         // --- Step 4: Generate full grid: all dates × active conveyors × shifts ---
         $rows = [];
         $current = $start->copy();
@@ -230,6 +311,11 @@ class ScheduleVerificationService
                 // Over TANPA penanda lembur: data SIREP saling bertentangan — demand tidak
                 // muat di kapasitas normal, tapi PPC tidak menyatakan lembur.
                 $overNoOtDay  = ($overCapDay && !$dayOvertime);
+
+                // Hanya bila semua shift hari itu sudah terkunci: selama masih ada yang pending,
+                // generate berikutnya memasukkan sisanya sendiri.
+                $adaPending = collect($shiftsHere)->contains(fn ($s) => (int) ($assyData[$dateStr . '|' . $conv->conveyor_id . '|' . $s]->is_lock ?? 1) === 0);
+                $belumTerjadwal = $adaPending || !$scheduledAll ? 0 : ($belumMap[$dateStr . '|' . $conv->conveyor_id] ?? 0);
 
                 foreach ($shiftsHere as $s) {
                     $key   = $dateStr . '|' . $conv->conveyor_id . '|' . $s;
@@ -300,6 +386,7 @@ class ScheduleVerificationService
                         'is_lock'          => $isLock,
                         'first_id'         => $assy ? $assy->first_id : null,
                         'has_assy'         => $hasAssy,
+                        'belum_terjadwal'  => $s === $lastShift ? $belumTerjadwal : 0,
                         'listing_changed_after_verify' => $changedAfterVerify ? 1 : 0,
                         'listing_changed_at' => $changedAfterVerify
                             ? Carbon::parse($listingChangedAt)->format('d M Y H:i')
@@ -520,7 +607,7 @@ class ScheduleVerificationService
                 'sirep'                 => $sirepMeta,
                 'cut_offs'              => array_map(fn($i) => ['cutoff' => $i, 'items' => []], range(1, 5)),
                 'is_empty'              => true,
-                'listing_token'         => $this->listingToken($conveyor->conveyor, $date),
+                'listing_token'         => $this->shiftToken($conveyor, $date, $shift),
             ];
         }
 
@@ -594,7 +681,7 @@ class ScheduleVerificationService
             'is_over_capacity' => $isOverCapacity,
             'sirep' => $sirepMeta,
             'cut_offs' => $cutOffs,
-            'listing_token' => $this->listingToken($conveyor->conveyor, $date),
+            'listing_token' => $this->shiftToken($conveyor, $date, $shift),
         ];
     }
 
@@ -715,7 +802,7 @@ class ScheduleVerificationService
      */
     public function saveVerification($conveyorId, $date, $shift, $schedules = [], $newItems = [])
     {
-        if ($alasan = $this->perCoBlockedReason($conveyorId, $date, $shift)) {
+        if ($alasan = $this->shiftBlockedReason($conveyorId, $date, $shift)) {
             return ['success' => false, 'message' => $alasan];
         }
 
@@ -841,6 +928,23 @@ class ScheduleVerificationService
      */
     private function deductSourceQuantity($sourceItem, $deductQty)
     {
+        // Kanban shift asalnya sudah terbit; memindahkan qty-nya berarti memproduksinya dua kali.
+        if ($sourceItem->is_lock) {
+            throw new \RuntimeException(sprintf(
+                'item %s dari S%d %s sudah diverifikasi di shift asalnya. Tidak ada yang dikunci. Muat ulang layar verifikasi lalu ulangi.',
+                $sourceItem->assy, $sourceItem->shift, Carbon::parse($sourceItem->schedule)->format('d-m-Y')
+            ));
+        }
+
+        // Layar membatasi qty sampai sisa item itu, jadi lebih dari sisa berarti sebagian sudah
+        // diambil verifikasi shift lain sejak layar ini dibuka.
+        if ((int) $deductQty > (int) $sourceItem->qty) {
+            throw new \RuntimeException(sprintf(
+                'item %s dari S%d %s tinggal %d pcs, sedangkan layar ini mengambil %d pcs. Tidak ada yang dikunci. Muat ulang layar verifikasi lalu ulangi.',
+                $sourceItem->assy, $sourceItem->shift, Carbon::parse($sourceItem->schedule)->format('d-m-Y'), $sourceItem->qty, $deductQty
+            ));
+        }
+
         $newSourceQty = $sourceItem->qty - $deductQty;
         
         if ($newSourceQty > 0) {
@@ -850,7 +954,7 @@ class ScheduleVerificationService
             $sourceItem->save();
         } else {
             // Delete only if no quantity remains
-            $sourceItem->delete();
+            AssySchedule::hapusRencana([$sourceItem->id], true);
         }
     }
 
@@ -861,14 +965,23 @@ class ScheduleVerificationService
      * berisi hasil generate per CO (mis. conveyor sudah dikembalikan ke verifikasi) juga
      * ditolak: verifikasi menghapus dan menyusun ulang seluruh shift, sehingga kanban
      * generate per CO ikut terhapus tanpa saldonya dibalik.
+     *
+     * Shift sebelum batas arsip ditolak karena ledger-nya sudah dipindah ke file arsip: tanpa
+     * ledger, unverify hanya bisa menaksir berapa sisa lot yang harus dibalik.
      */
-    public function perCoBlockedReason($conveyorId, $date, $shift): ?string
+    public function shiftBlockedReason($conveyorId, $date, $shift): ?string
     {
         $conveyor = MasterConveyor::withoutGlobalScope('restrictedByArea')->find($conveyorId);
 
         if ($conveyor && $conveyor->isPerCo()) {
             return "{$conveyor->conveyor} memakai Generate Kanban per CO. Kanbannya dibuat dan dibatalkan "
                 . 'dari halaman Generate Kanban, bukan dari Schedule Verification.';
+        }
+
+        $batasArsip = ArsipLog::batasBerlaku();
+        if ($batasArsip && Carbon::parse($date)->format('Y-m-d') < $batasArsip) {
+            return 'Jadwal sebelum ' . Carbon::parse($batasArsip)->format('d-m-Y') . ' sudah diarsip, jadi tidak bisa '
+                . 'diverifikasi atau di-unverify. Koreksi balance lewat Defect atau Addition.';
         }
 
         $adaGenerate = AssySchedule::where('conveyor_id', $conveyorId)
@@ -955,7 +1068,7 @@ class ScheduleVerificationService
      */
     public function verifySchedule($conveyorId, $date, $shift, $cutoffs = [], ?string $listingToken = null, bool $allowPastDate = false)
     {
-        if ($alasan = $this->perCoBlockedReason($conveyorId, $date, $shift)) {
+        if ($alasan = $this->shiftBlockedReason($conveyorId, $date, $shift)) {
             return ['success' => false, 'message' => $alasan];
         }
 
@@ -1029,17 +1142,29 @@ class ScheduleVerificationService
             $this->lockConveyorForScheduling($conveyorId);
 
             // Diperiksa lagi di dalam kunci: mode conveyor bisa dipindah sesudah pemeriksaan pertama.
-            if ($alasan = $this->perCoBlockedReason($conveyorId, $date, $shift)) {
+            if ($alasan = $this->shiftBlockedReason($conveyorId, $date, $shift)) {
                 DB::rollBack();
 
                 return ['success' => false, 'message' => $alasan];
             }
 
+            // Shift sudah diverifikasi dari layar lain sejak form ini dibuka (atau tombol Verify
+            // terkirim dua kali). Menguncinya lagi menghapus semua kanban yang baru terbit dan
+            // menggantinya dengan nomor baru, padahal PC pertama mungkin sedang mencetaknya.
+            // Kanban tercetak diperiksa lebih dulu di bawah supaya pesannya tetap yang itu.
+            $terkunci = AssySchedule::where('conveyor_id', $conveyorId)
+                ->whereDate('schedule', $date)
+                ->where('shift', $shift)
+                ->where('is_lock', '!=', 0)
+                ->orderByDesc('verified_at')
+                ->first(['verified_at', 'verified_by']);
+
             // Listing berubah sejak layar dibuka — oleh generate, sinkron, atau Listing Manual
-            // yang dijalankan orang lain. Isi layar disusun dari listing lama; menguncinya
-            // berarti mengunci jadwal yang tidak lagi sesuai listing.
-            if ($listingToken !== null && $conveyorModel
-                && !hash_equals($this->listingToken($conveyorModel->conveyor, $date), $listingToken)) {
+            // yang dijalankan orang lain — atau isi shift ini dipindah lewat verify shift lain.
+            // Isi layar disusun dari data lama; menguncinya berarti mengunci jadwal yang tidak
+            // lagi sesuai listing.
+            if (!$terkunci && $listingToken !== null && $conveyorModel
+                && !hash_equals($this->shiftToken($conveyorModel, $date, $shift), $listingToken)) {
                 DB::rollBack();
 
                 Log::warning('Verify ditolak: listing berubah sejak layar dibuka', [
@@ -1051,8 +1176,8 @@ class ScheduleVerificationService
                 return [
                     'success' => false,
                     'code'    => self::LISTING_CHANGED,
-                    'message' => 'Listing hari ini berubah sejak layar verifikasi dibuka (generate, sinkron SIREP, '
-                        . 'atau Listing Manual dijalankan di tempat lain). Tidak ada yang dikunci — periksa jadwal '
+                    'message' => 'Listing atau isi shift ini berubah sejak layar verifikasi dibuka (generate, sinkron SIREP, '
+                        . 'Listing Manual, atau verify shift lain di PC lain). Tidak ada yang dikunci — periksa jadwal '
                         . 'terbaru lalu verify lagi.',
                 ];
             }
@@ -1076,6 +1201,29 @@ class ScheduleVerificationService
                     'success' => false,
                     'code'    => self::PRINTED_KANBAN,
                     'message' => $this->printedKanbanMessage($tercetak, 'diverifikasi ulang'),
+                ];
+            }
+
+            if ($terkunci) {
+                DB::rollBack();
+
+                Log::warning('Verify ditolak: shift sudah diverifikasi', [
+                    'conveyor_id' => $conveyorId,
+                    'date'        => $date->format('Y-m-d'),
+                    'shift'       => $shift,
+                    'verified_at' => (string) $terkunci->verified_at,
+                    'verified_by' => $terkunci->verified_by,
+                ]);
+
+                return [
+                    'success' => false,
+                    'code'    => self::LISTING_CHANGED,
+                    'title'   => 'Shift ini sudah diverifikasi',
+                    'selesai' => true,
+                    'message' => 'Shift ini sudah diverifikasi'
+                        . ($terkunci->verified_at ? ' pukul ' . Carbon::parse($terkunci->verified_at)->format('H:i') : '')
+                        . ' dari layar lain. Tidak ada yang diubah, dan kanbannya siap dicetak. '
+                        . 'Bila isinya harus diubah, unverify dulu.',
                 ];
             }
 
@@ -1103,7 +1251,7 @@ class ScheduleVerificationService
 
                 // Delete existing schedules for this shift
                 if ($existingSchedules->isNotEmpty()) {
-                    AssySchedule::whereIn('id', $existingSchedules->keys()->toArray())->delete();
+                    AssySchedule::hapusRencana($existingSchedules->keys(), true);
                 }
 
                 // Recreate schedules based on cutoffs data
@@ -1486,6 +1634,17 @@ class ScheduleVerificationService
         ];
     }
 
+    private function sedangDicetak(string $sejak): array
+    {
+        return [
+            'success' => false,
+            'code'    => self::PRINTED_KANBAN,
+            'message' => "Kanban shift ini sedang dicetak di salah satu PC (mulai {$sejak}), jadi belum bisa di-unverify. "
+                . 'Tunggu sampai selesai lalu muat ulang halaman ini. Bila ternyata tidak ada yang mencetak, coba lagi '
+                . PrintBerjalan::MENIT . ' menit sesudah jam itu.',
+        ];
+    }
+
     /**
      * Unverify schedule - unlock the schedule for specific conveyor, date, and shift.
      * Reverses balance, clears kanbans, then regenerates schedules from listing_stage
@@ -1503,7 +1662,7 @@ class ScheduleVerificationService
             // berselang-seling dengan generate atau verify pada conveyor yang sama.
             $this->lockConveyorForScheduling($conveyorId);
 
-            if ($alasan = $this->perCoBlockedReason($conveyorId, $dateStr, $shift)) {
+            if ($alasan = $this->shiftBlockedReason($conveyorId, $dateStr, $shift)) {
                 DB::rollBack();
 
                 return ['success' => false, 'message' => $alasan];
@@ -1513,6 +1672,18 @@ class ScheduleVerificationService
             // ditolak; admin boleh melanjutkan secara sadar ($allowPrinted, dicek di
             // controller) dan setiap kejadian dicatat lengkap dengan barcode yang hilang.
             $tercetak = $this->kanbanGenerator->countPrintedKanbans((int) $conveyorId, $dateStr, (int) $shift);
+
+            // Tiket yang sedang dicetak belum berstatus printed (lihat PrintBerjalan).
+            $jadwalId = AssySchedule::where('conveyor_id', $conveyorId)
+                ->whereDate('schedule', $dateStr)->where('shift', $shift)->pluck('id');
+
+            // Berlaku juga untuk admin: tiketnya terus keluar padahal kanbannya sudah terhapus.
+            if (($allowPrinted || $tercetak['total'] === 0) && ($sejak = PrintBerjalan::sejak($jadwalId))) {
+                DB::rollBack();
+
+                return $this->sedangDicetak($sejak);
+            }
+
             if ($tercetak['total'] > 0) {
                 if (!$allowPrinted) {
                     DB::rollBack();
@@ -1615,6 +1786,13 @@ class ScheduleVerificationService
                         'date' => $dateStr,
                     ]);
                 }
+            }
+
+            // Diperiksa sekali lagi: izin cetak bisa diberikan selama penyusunan ulang di atas.
+            if ($sejak = PrintBerjalan::sejak($jadwalId, true)) {
+                DB::rollBack();
+
+                return $this->sedangDicetak($sejak);
             }
 
             DB::commit();

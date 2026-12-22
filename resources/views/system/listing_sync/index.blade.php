@@ -131,8 +131,9 @@
             var lastWeek = new Date();
             lastWeek.setDate(today.getDate() - 7);
             
-            $('#end_date').val(today.toISOString().split('T')[0]);
-            $('#start_date').val(lastWeek.toISOString().split('T')[0]);
+            // Tanggal lokal: toISOString() memakai UTC, jadi sebelum pukul 07:00 WIB mundur sehari.
+            $('#end_date').val(today.toLocaleDateString('sv-SE'));
+            $('#start_date').val(lastWeek.toLocaleDateString('sv-SE'));
 
             // Handle sync form submission
             $('#syncForm').submit(function(e) {

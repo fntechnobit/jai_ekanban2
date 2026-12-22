@@ -8,6 +8,7 @@ use App\Http\Controllers\System\UserGroupController;
 use App\Http\Controllers\System\MenuController;
 use App\Http\Controllers\System\ListingSyncController;
 use App\Http\Controllers\System\BalanceResetController;
+use App\Http\Controllers\System\ArsipController;
 use App\Http\Controllers\System\DatabaseBackupController;
 use App\Http\Controllers\Schedule\AssySchedulerController;
 use App\Http\Controllers\Schedule\ScheduleVerificationController;
@@ -76,19 +77,31 @@ Route::middleware('auth')->group(function () {
         Route::post('menus/reorder', [MenuController::class, 'reorder'])->name('menus.reorder');
 
         // Listing Synchronization
-        Route::get('listing-sync', [ListingSyncController::class, 'index'])->name('listing-sync.index');
-        Route::post('listing-sync/sync', [ListingSyncController::class, 'sync'])->name('listing-sync.sync');
-        Route::get('listing-sync/statistics', [ListingSyncController::class, 'statistics'])->name('listing-sync.statistics');
+        Route::middleware('check.menu:listing_sync')->group(function () {
+            Route::get('listing-sync', [ListingSyncController::class, 'index'])->name('listing-sync.index');
+            Route::post('listing-sync/sync', [ListingSyncController::class, 'sync'])->name('listing-sync.sync');
+            Route::get('listing-sync/statistics', [ListingSyncController::class, 'statistics'])->name('listing-sync.statistics');
+        });
 
-        // Samakan Saldo Kanban dengan sistem pembanding
-        Route::get('balance-reset', [BalanceResetController::class, 'index'])->name('balance-reset.index');
-        Route::post('balance-reset/preview', [BalanceResetController::class, 'preview'])->name('balance-reset.preview');
-        Route::post('balance-reset/apply', [BalanceResetController::class, 'apply'])->name('balance-reset.apply');
-        Route::post('balance-reset/{id}/undo', [BalanceResetController::class, 'undo'])->name('balance-reset.undo');
+        // Samakan Saldo Kanban dengan sistem pembanding (tidak punya menu sendiri)
+        Route::middleware('admin')->group(function () {
+            Route::get('balance-reset', [BalanceResetController::class, 'index'])->name('balance-reset.index');
+            Route::post('balance-reset/preview', [BalanceResetController::class, 'preview'])->name('balance-reset.preview');
+            Route::post('balance-reset/apply', [BalanceResetController::class, 'apply'])->name('balance-reset.apply');
+            Route::post('balance-reset/{id}/undo', [BalanceResetController::class, 'undo'])->name('balance-reset.undo');
+        });
 
-        // Database Backup
-        Route::get('database-backup', [DatabaseBackupController::class, 'index'])->name('database-backup.index');
-        Route::get('database-backup/download', [DatabaseBackupController::class, 'download'])->name('database-backup.download');
+        // Database Backup: isinya seluruh data, termasuk hash password
+        Route::middleware('check.menu:database_backup')->group(function () {
+            Route::get('database-backup', [DatabaseBackupController::class, 'index'])->name('database-backup.index');
+            Route::get('database-backup/download', [DatabaseBackupController::class, 'download'])->name('database-backup.download');
+
+            // Arsip data 1 bulan (kanban:archive), dari halaman Backup Database
+            Route::get('arsip/status', [ArsipController::class, 'status'])->name('arsip.status');
+            Route::get('arsip/pratinjau', [ArsipController::class, 'pratinjau'])->name('arsip.pratinjau');
+            Route::post('arsip/jalankan', [ArsipController::class, 'jalankan'])->name('arsip.jalankan');
+            Route::get('arsip/{log}/unduh', [ArsipController::class, 'unduh'])->name('arsip.unduh');
+        });
     });
 
     // Master Data Module Routes
@@ -150,9 +163,11 @@ Route::middleware('auth')->group(function () {
         Route::get('assy-scheduler/summary', [AssySchedulerController::class, 'summary'])->name('assy-scheduler.summary');
         Route::post('assy-scheduler/generate', [AssySchedulerController::class, 'generate'])->name('assy-scheduler.generate');
         Route::post('assy-scheduler/{id}/verify', [AssySchedulerController::class, 'verify'])->name('assy-scheduler.verify');
-        Route::delete('assy-scheduler', [AssySchedulerController::class, 'destroy'])->name('assy-scheduler.destroy');
+        // Hapus jadwal dan simpan isi shift tidak dipakai layar mana pun, tetapi ikut menghapus
+        // kanban lewat cascade: hanya admin.
+        Route::delete('assy-scheduler', [AssySchedulerController::class, 'destroy'])->middleware('admin')->name('assy-scheduler.destroy');
         Route::get('assy-scheduler/manage-data', [AssySchedulerController::class, 'manageData'])->name('assy-scheduler.manage-data');
-        Route::post('assy-scheduler/save-manage', [AssySchedulerController::class, 'saveManage'])->name('assy-scheduler.save-manage');
+        Route::post('assy-scheduler/save-manage', [AssySchedulerController::class, 'saveManage'])->middleware('admin')->name('assy-scheduler.save-manage');
         Route::post('assy-scheduler/available-assy', [AssySchedulerController::class, 'availableAssyData'])->name('assy-scheduler.available-assy');
         
         // Schedule Verification
@@ -163,11 +178,11 @@ Route::middleware('auth')->group(function () {
         Route::get('schedule-verification/available-assy', [ScheduleVerificationController::class, 'availableAssyData'])->name('schedule-verification.available-assy');
         Route::get('schedule-verification/available-dates', [ScheduleVerificationController::class, 'availableDates'])->name('schedule-verification.available-dates');
         Route::get('schedule-verification/assy-without-master', [ScheduleVerificationController::class, 'assyWithoutMaster'])->name('schedule-verification.assy-without-master');
-        Route::post('schedule-verification/save', [ScheduleVerificationController::class, 'save'])->name('schedule-verification.save');
+        Route::post('schedule-verification/save', [ScheduleVerificationController::class, 'save'])->middleware('admin')->name('schedule-verification.save');
         Route::post('schedule-verification/verify', [ScheduleVerificationController::class, 'verify'])->name('schedule-verification.verify');
         Route::get('schedule-verification/preview-unverify', [ScheduleVerificationController::class, 'previewUnverify'])->name('schedule-verification.preview-unverify');
         Route::post('schedule-verification/unverify', [ScheduleVerificationController::class, 'unverify'])->name('schedule-verification.unverify');
-        Route::post('schedule-verification/reset-balance', [ScheduleVerificationController::class, 'resetBalance'])->name('schedule-verification.reset-balance');
+        Route::post('schedule-verification/reset-balance', [ScheduleVerificationController::class, 'resetBalance'])->middleware('admin')->name('schedule-verification.reset-balance');
 
         // Generate Kanban per CO (conveyor bermode per_co)
         Route::get('generate-kanban', [GenerateKanbanController::class, 'index'])->name('generate-kanban.index');
@@ -192,7 +207,7 @@ Route::middleware('auth')->group(function () {
 
         // eKanban Circuit
         Route::get('ekanban-circuit/print-machine', [EkanbanCircuitController::class, 'printMachine'])->name('ekanban-circuit.print-machine');
-        Route::get('ekanban-circuit/print-preview', [EkanbanCircuitController::class, 'printPreview'])->name('ekanban-circuit.print-preview');
+        Route::match(['get', 'post'], 'ekanban-circuit/print-preview', [EkanbanCircuitController::class, 'printPreview'])->name('ekanban-circuit.print-preview');
         Route::post('ekanban-circuit/print', [EkanbanCircuitController::class, 'print'])->name('ekanban-circuit.print');
         Route::get('ekanban-circuit/machines-by-conveyor', [EkanbanCircuitController::class, 'getMachinesByConveyor'])->name('ekanban-circuit.machines-by-conveyor');
         Route::get('ekanban-circuit/history', [EkanbanCircuitController::class, 'history'])->name('ekanban-circuit.history');
@@ -200,7 +215,7 @@ Route::middleware('auth')->group(function () {
         
         // eKanban Shikake
         Route::get('ekanban-shikake/print-machine', [EkanbanShikakeController::class, 'printMachine'])->name('ekanban-shikake.print-machine');
-        Route::get('ekanban-shikake/print-preview', [EkanbanShikakeController::class, 'printPreview'])->name('ekanban-shikake.print-preview');
+        Route::match(['get', 'post'], 'ekanban-shikake/print-preview', [EkanbanShikakeController::class, 'printPreview'])->name('ekanban-shikake.print-preview');
         Route::post('ekanban-shikake/print', [EkanbanShikakeController::class, 'print'])->name('ekanban-shikake.print');
         Route::get('ekanban-shikake/machines-by-conveyor', [EkanbanShikakeController::class, 'getMachinesByConveyor'])->name('ekanban-shikake.machines-by-conveyor');
         Route::get('ekanban-shikake/history', [EkanbanShikakeController::class, 'history'])->name('ekanban-shikake.history');

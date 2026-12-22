@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -25,7 +26,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('kanban_snapshot_circuit', function (Blueprint $table) {
+        $this->buatTabel('kanban_snapshot_circuit', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('master_circuit_id');
             $table->char('hash', 64)->comment('sha256 dari isi data');
@@ -35,7 +36,7 @@ return new class extends Migration
             $table->unique(['master_circuit_id', 'hash'], 'uq_snapshot_circuit');
         });
 
-        Schema::create('kanban_snapshot_shikake', function (Blueprint $table) {
+        $this->buatTabel('kanban_snapshot_shikake', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('master_shikake_id');
             $table->char('hash', 64)->comment('sha256 dari isi data');
@@ -45,15 +46,37 @@ return new class extends Migration
             $table->unique(['master_shikake_id', 'hash'], 'uq_snapshot_shikake');
         });
 
-        Schema::table('assy_schedule_circuit', function (Blueprint $table) {
-            $table->unsignedBigInteger('snapshot_id')->nullable()
-                ->comment('kanban_snapshot_circuit.id; kosong = kanban lama, tiket membaca master');
-        });
+        // Diperiksa dulu supaya migrate yang terputus bisa dijalankan ulang.
+        if (!Schema::hasColumn('assy_schedule_circuit', 'snapshot_id')) {
+            Schema::table('assy_schedule_circuit', function (Blueprint $table) {
+                $table->unsignedBigInteger('snapshot_id')->nullable()
+                    ->comment('kanban_snapshot_circuit.id; kosong = kanban lama, tiket membaca master');
+            });
+        }
 
-        Schema::table('assy_schedule_shikake', function (Blueprint $table) {
-            $table->unsignedBigInteger('snapshot_id')->nullable()
-                ->comment('kanban_snapshot_shikake.id; kosong = kanban lama, tiket membaca master');
-        });
+        if (!Schema::hasColumn('assy_schedule_shikake', 'snapshot_id')) {
+            Schema::table('assy_schedule_shikake', function (Blueprint $table) {
+                $table->unsignedBigInteger('snapshot_id')->nullable()
+                    ->comment('kanban_snapshot_shikake.id; kosong = kanban lama, tiket membaca master');
+            });
+        }
+    }
+
+    /**
+     * Buat tabel baru. DDL MariaDB tidak bisa di-rollback dan Laravel menambahkan index/foreign key
+     * lewat pernyataan terpisah, jadi migrate yang terputus bisa meninggalkan tabel setengah jadi.
+     * Tabel yang masih kosong dibuat ulang; yang sudah berisi berarti langkah ini pernah selesai.
+     */
+    private function buatTabel(string $tabel, \Closure $isi): void
+    {
+        if (Schema::hasTable($tabel)) {
+            if (DB::table($tabel)->exists()) {
+                return;
+            }
+            Schema::drop($tabel);
+        }
+
+        Schema::create($tabel, $isi);
     }
 
     public function down(): void

@@ -78,7 +78,8 @@ class ApiListingSource implements ListingSourceInterface
             array_diff($conveyors, $failedConveyors)
         ));
 
-        $rows = [];
+        $rows  = [];
+        $asing = [];
 
         foreach ($result['rows'] as $conveyor => $apiRows) {
             if (in_array($conveyor, $failedConveyors, true)) {
@@ -94,10 +95,21 @@ class ApiListingSource implements ListingSourceInterface
                     continue; // baris tanpa identitas assy tidak dapat dijadwalkan
                 }
 
-                // Disimpan dengan nama lokal, apa pun nama conveyor di baris API.
+                // Listing milik conveyor lain (mis. SIREP mencocokkan nama sebagian: diminta B1,
+                // dikirimi B1-J42U) tidak boleh tersimpan sebagai conveyor ini.
+                if ($attributes['conveyor'] !== '' && mb_strtoupper($attributes['conveyor']) !== mb_strtoupper(trim((string) $conveyor))) {
+                    $asing["{$conveyor} dikirimi {$attributes['conveyor']}"] = ($asing["{$conveyor} dikirimi {$attributes['conveyor']}"] ?? 0) + 1;
+                    continue;
+                }
+
+                // Disimpan dengan nama lokal, yang bisa berbeda dengan nama di SIREP.
                 $attributes['conveyor'] = $local;
                 $rows[] = $attributes;
             }
+        }
+
+        if ($asing !== []) {
+            Log::warning('SIREP mengirim listing milik conveyor lain; dilewati', $asing);
         }
 
         // Urutkan agar id auto-increment listing_stage mencerminkan urutan alokasi FIFO.

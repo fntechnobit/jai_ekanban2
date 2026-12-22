@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\ArsipLog;
 use App\Models\KanbanGeneration;
 use App\Models\MasterConveyor;
 use App\Services\BalanceIntegrityService;
@@ -50,6 +51,7 @@ class KanbanCekPerCoCommand extends Command
         }
 
         $temuan = 0;
+        $batasArsip = ArsipLog::batasBerlaku();
         $this->info("Pemeriksaan Generate Kanban per CO — Balance Report {$tanggal}, " . now()->format('d-m-Y H:i'));
 
         foreach ($conveyors as $cv) {
@@ -57,8 +59,11 @@ class KanbanCekPerCoCommand extends Command
             $this->line("<options=bold>{$cv->conveyor}</> (per CO sejak " . $cv->generate_mode_since?->format('d-m-Y H:i') . ')');
             $masalah = [];
 
-            // 1. Kanban kurang/ganda per generate
-            $gens = KanbanGeneration::where('conveyor_id', $cv->id)->get(['id', 'schedule_date', 'shift', 'cutoff', 'circuit_count', 'shikake_count']);
+            // 1. Kanban kurang/ganda per generate. Generate sebelum batas arsip sebagian datanya
+            //    (kanban atau ledger) sudah dipindah ke file arsip, jadi tidak ikut diperiksa.
+            $gens = KanbanGeneration::where('conveyor_id', $cv->id)
+                ->when($batasArsip, fn ($q) => $q->where('schedule_date', '>=', $batasArsip))
+                ->get(['id', 'schedule_date', 'shift', 'cutoff', 'circuit_count', 'shikake_count']);
             $kanban = $this->hitungPerGenerate($gens->pluck('id')->all());
             $ledger = DB::table('kanban_generation_log')->whereIn('generation_id', $gens->pluck('id'))
                 ->groupBy('generation_id')->selectRaw('generation_id, SUM(kanban_count) n')->pluck('n', 'generation_id');
@@ -113,11 +118,16 @@ class KanbanCekPerCoCommand extends Command
                 }
             }
             $hariIni = now()->format('Y-m-d');
-            $tertinggal = $listings->filter(fn ($l) => $l->date < $hariIni && $l->sisa > 0);
+            $tertinggal = $listings->filter(fn ($l) => empty($l->pindahan_id) && $l->date < $hariIni && $l->sisa > 0);
             if ($tertinggal->isNotEmpty()) {
                 $this->line('  <fg=yellow>Info:</> listing tanggal lewat belum di-generate: '
                     . $tertinggal->groupBy('assy')->map(fn ($g, $a) => $a . ' ' . $g->sum('sisa'))->implode(', ')
                     . ' (masuk saran CO berikutnya)');
+            }
+            $pindahan = $listings->filter(fn ($l) => !empty($l->pindahan_id) && $l->sisa !== 0);
+            if ($pindahan->isNotEmpty()) {
+                $this->line('  <fg=yellow>Info:</> saldo pindahan (sisa listing yang sudah diarsip): '
+                    . $pindahan->groupBy('assy')->map(fn ($g, $a) => $a . ' ' . $g->sum('sisa'))->implode(', '));
             }
 
             if ($masalah === []) {

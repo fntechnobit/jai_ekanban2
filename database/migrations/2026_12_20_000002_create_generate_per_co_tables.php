@@ -25,14 +25,21 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('master_conveyor', function (Blueprint $table) {
-            $table->string('generate_mode', 16)->default('verifikasi')->after('shift_start')
-                ->comment('verifikasi = Schedule Verification; per_co = Generate Kanban per CO');
-            $table->timestamp('generate_mode_since')->nullable()->after('generate_mode')
-                ->comment('Awal shift saat mode terakhir dipindah; saldo per CO dihitung dari listing sejak tanggal ini');
-        });
+        // Setiap langkah diperiksa dulu supaya migrate yang terputus bisa dijalankan ulang.
+        if (!Schema::hasColumn('master_conveyor', 'generate_mode')) {
+            Schema::table('master_conveyor', function (Blueprint $table) {
+                $table->string('generate_mode', 16)->default('verifikasi')->after('shift_start')
+                    ->comment('verifikasi = Schedule Verification; per_co = Generate Kanban per CO');
+            });
+        }
+        if (!Schema::hasColumn('master_conveyor', 'generate_mode_since')) {
+            Schema::table('master_conveyor', function (Blueprint $table) {
+                $table->timestamp('generate_mode_since')->nullable()->after('generate_mode')
+                    ->comment('Awal shift saat mode terakhir dipindah; saldo per CO dihitung dari listing sejak tanggal ini');
+            });
+        }
 
-        Schema::create('kanban_generation', function (Blueprint $table) {
+        $this->buatTabel('kanban_generation', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('conveyor_id');
             // CO rakit yang diisi
@@ -59,34 +66,57 @@ return new class extends Migration
             $table->foreign('created_by')->references('id')->on('users')->onDelete('set null');
         });
 
-        Schema::table('assy_schedule', function (Blueprint $table) {
-            $table->unsignedBigInteger('generation_id')->nullable()->after('cutoff');
-            $table->index('generation_id', 'idx_assy_schedule_generation');
-        });
+        if (!Schema::hasColumn('assy_schedule', 'generation_id')) {
+            Schema::table('assy_schedule', function (Blueprint $table) {
+                $table->unsignedBigInteger('generation_id')->nullable()->after('cutoff');
+            });
+        }
+        if (!Schema::hasIndex('assy_schedule', 'idx_assy_schedule_generation')) {
+            Schema::table('assy_schedule', function (Blueprint $table) {
+                $table->index('generation_id', 'idx_assy_schedule_generation');
+            });
+        }
 
         // Instan: kolom di akhir tabel tanpa indeks. Batal mencari kanban lewat
         // assy_schedule_id yang sudah berindeks.
-        DB::statement('ALTER TABLE assy_schedule_circuit ADD COLUMN generation_id BIGINT UNSIGNED NULL');
-        DB::statement('ALTER TABLE assy_schedule_shikake ADD COLUMN generation_id BIGINT UNSIGNED NULL');
+        foreach (['assy_schedule_circuit', 'assy_schedule_shikake'] as $tabel) {
+            if (!Schema::hasColumn($tabel, 'generation_id')) {
+                DB::statement("ALTER TABLE {$tabel} ADD COLUMN generation_id BIGINT UNSIGNED NULL");
+            }
+        }
 
-        Schema::table('kanban_generation_log', function (Blueprint $table) {
-            $table->unsignedBigInteger('generation_id')->nullable()->after('conveyor_id');
-            $table->unsignedTinyInteger('cutoff')->nullable()->after('shift');
-        });
+        if (!Schema::hasColumn('kanban_generation_log', 'generation_id')) {
+            Schema::table('kanban_generation_log', function (Blueprint $table) {
+                $table->unsignedBigInteger('generation_id')->nullable()->after('conveyor_id');
+            });
+        }
+        if (!Schema::hasColumn('kanban_generation_log', 'cutoff')) {
+            Schema::table('kanban_generation_log', function (Blueprint $table) {
+                $table->unsignedTinyInteger('cutoff')->nullable()->after('shift');
+            });
+        }
 
         // Kunci unik lama juga menjadi indeks foreign key conveyor_id, jadi indeks
         // pengganti dengan kolom yang sama dibuat lebih dulu. Satu shift kini bisa
         // berisi beberapa generate; verifikasi lama tetap satu baris per shift lewat
         // record() (updateOrCreate dengan generation_id kosong).
-        Schema::table('kanban_generation_log', function (Blueprint $table) {
-            $table->index(['conveyor_id', 'item_type', 'master_id', 'schedule_date', 'shift'], 'idx_generation_group');
-        });
-        Schema::table('kanban_generation_log', function (Blueprint $table) {
-            $table->dropUnique('unique_generation_group');
-            $table->unique(['generation_id', 'item_type', 'master_id'], 'uq_generation_item');
-        });
+        if (!Schema::hasIndex('kanban_generation_log', 'idx_generation_group')) {
+            Schema::table('kanban_generation_log', function (Blueprint $table) {
+                $table->index(['conveyor_id', 'item_type', 'master_id', 'schedule_date', 'shift'], 'idx_generation_group');
+            });
+        }
+        if (Schema::hasIndex('kanban_generation_log', 'unique_generation_group')) {
+            Schema::table('kanban_generation_log', function (Blueprint $table) {
+                $table->dropUnique('unique_generation_group');
+            });
+        }
+        if (!Schema::hasIndex('kanban_generation_log', 'uq_generation_item')) {
+            Schema::table('kanban_generation_log', function (Blueprint $table) {
+                $table->unique(['generation_id', 'item_type', 'master_id'], 'uq_generation_item');
+            });
+        }
 
-        Schema::create('generate_draft', function (Blueprint $table) {
+        $this->buatTabel('generate_draft', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('conveyor_id');
             $table->date('schedule_date');
@@ -102,6 +132,23 @@ return new class extends Migration
             $table->foreign('conveyor_id')->references('id')->on('master_conveyor')->onDelete('cascade');
             $table->foreign('updated_by')->references('id')->on('users')->onDelete('set null');
         });
+    }
+
+    /**
+     * Buat tabel baru. DDL MariaDB tidak bisa di-rollback dan Laravel menambahkan index/foreign key
+     * lewat pernyataan terpisah, jadi migrate yang terputus bisa meninggalkan tabel setengah jadi.
+     * Tabel yang masih kosong dibuat ulang; yang sudah berisi berarti langkah ini pernah selesai.
+     */
+    private function buatTabel(string $tabel, \Closure $isi): void
+    {
+        if (Schema::hasTable($tabel)) {
+            if (DB::table($tabel)->exists()) {
+                return;
+            }
+            Schema::drop($tabel);
+        }
+
+        Schema::create($tabel, $isi);
     }
 
     public function down(): void

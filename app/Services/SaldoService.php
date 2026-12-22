@@ -4,57 +4,63 @@ namespace App\Services;
 
 use App\Models\AssySchedule;
 use App\Models\GenerateDraft;
+use App\Models\ListingStage;
 use App\Models\MasterConveyor;
+use App\Models\SaldoPindahan;
 use App\Services\Schedule\CoSequence;
-use App\Services\Schedule\DayScheduleBuilder;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
 /**
  * Saldo SIREP per conveyor × assy untuk generate per CO.
  *
- *   masuk  = qty listing SIREP (listing_stage) dalam batas data
- *   keluar = qty baris assy_schedule yang terkunci, dihubungkan lewat listing_id —
- *            hasil generate per CO maupun verifikasi lama
+ *   masuk  = saldo pindahan + qty listing SIREP (listing_stage) sejak conveyor pindah mode
+ *   keluar = qty baris assy_schedule yang terkunci, dihubungkan lewat listing_id atau
+ *            saldo_pindahan_id — hasil generate per CO maupun verifikasi lama
  *   saldo  = masuk − keluar
  *
- * Tidak disimpan sebagai angka: dihitung per baris listing, sehingga generate bisa
- * mengambil qty FIFO dari listing tertua dan relasi listing_id tetap utuh. Sisa satu
- * baris bisa minus bila SIREP mengurangi qty listing sesudah di-generate; saldo assy
- * ikut minus dan halaman menampilkannya sebagai peringatan.
+ * Tidak disimpan sebagai angka: dihitung per sumber (baris listing atau saldo pindahan),
+ * sehingga generate bisa mengambil qty FIFO dari sumber tertua dan relasinya tetap utuh.
+ * Sisa satu sumber bisa minus bila SIREP mengurangi qty listing sesudah di-generate;
+ * saldo assy ikut minus dan halaman menampilkannya sebagai peringatan.
+ *
+ * Saldo tidak hangus karena umur. Data lebih dari 1 bulan diarsip (ArsipService), dan
+ * sisa saldo listing yang diarsip dibawa sebagai saldo pindahan: sumber paling tua di
+ * FIFO, bukan permintaan pada tanggal tertentu (tidak ikut days()).
  */
 class SaldoService
 {
-    /** Batas data: listing lebih tua dari ini tidak dihitung (ikut diarsipkan). */
-    public const BULAN_DATA = 3;
-
-    public function __construct(private readonly DayScheduleBuilder $dayBuilder)
-    {
-    }
-
     /**
-     * Tanggal listing paling awal yang dihitung untuk conveyor ini: sejak conveyor
-     * pindah ke generate per CO, dan tidak lebih tua dari batas data.
+     * Tanggal listing paling awal yang dihitung untuk conveyor ini: sejak conveyor pindah
+     * ke generate per CO. Listing sebelum itu milik verifikasi lama. Jumlah data dibatasi
+     * oleh arsip, bukan oleh umur.
      */
     public function fromDate(MasterConveyor $conveyor): string
     {
-        $batas = Carbon::today()->subMonthsNoOverflow(self::BULAN_DATA);
-        $sejak = $conveyor->generate_mode_since ? Carbon::parse($conveyor->generate_mode_since)->startOfDay() : $batas;
-
-        return $sejak->max($batas)->format('Y-m-d');
+        return $conveyor->generate_mode_since
+            ? Carbon::parse($conveyor->generate_mode_since)->format('Y-m-d')
+            : '2000-01-01';
     }
 
     /**
-     * Baris listing beserta sisanya, urut FIFO (tanggal, seq SIREP, id SIREP).
+     * Sumber saldo beserta sisanya, urut FIFO: saldo pindahan lebih dulu (paling tua),
+     * lalu listing (tanggal, seq SIREP, id SIREP).
      *
-     * @return Collection<int, object{id:int,assy:string,assycode:string,date:string,qty:int,keluar:int,sisa:int,seq:int,plt:int|null,mode:int|null,snp:int|null,snpa:int|null,is_overtime:int}>
+     * Saldo pindahan memakai id negatif (−id saldo_pindahan) supaya tidak bentrok dengan
+     * id listing, pindahan_id terisi, dan date = sehari sebelum batas arsipnya.
+     *
+     * @return Collection<int, object{id:int,pindahan_id:int|null,assy:string,assycode:string,date:string,qty:int,keluar:int,sisa:int,seq:int,plt:int|null,mode:int|null,snp:int|null,snpa:int|null,is_overtime:int}>
      */
     public function listings(MasterConveyor $conveyor, ?string $from = null, ?string $to = null): Collection
     {
         $from ??= $this->fromDate($conveyor);
 
-        $rows = $this->dayBuilder->listingQuery()
-            ->reorder()
+        // Syaratnya sama dengan penyusun jadwal lama (DayScheduleBuilder::listingQuery), kecuali
+        // qty 0 ikut dibaca: listing yang qty-nya dinolkan atau dibatalkan SIREP sesudah
+        // di-generate tetap menyimpan qty yang sudah keluar.
+        $rows = ListingStage::query()
+            ->whereNotNull('assycode')->where('assycode', '!=', '')
+            ->whereNotNull('assy')->where('assy', '!=', '')
             ->where('conveyor', $conveyor->conveyor)
             ->where('listing_date_time', '>=', $from . ' 00:00:00')
             ->when($to, fn ($q) => $q->where('listing_date_time', '<=', $to . ' 23:59:59'))
@@ -63,22 +69,25 @@ class SaldoService
             ->orderBy('id_listing')
             ->orderBy('id')
             ->toBase()
-            ->get(['id', 'id_listing', 'listing_date_time', 'assycode', 'assy', 'qty', 'seq', 'plt', 'mode', 'snp', 'snpa', 'is_overtime']);
+            ->get(['id', 'id_listing', 'listing_date_time', 'assycode', 'assy', 'carline', 'qty', 'seq', 'plt', 'mode', 'snp', 'snpa', 'is_overtime']);
 
         $keluar = $this->keluarPerListing($rows->pluck('id')->all());
 
-        return $rows->map(function ($l) use ($keluar) {
-            $out = (int) ($keluar[$l->id] ?? 0);
-
-            return (object) [
+        $listing = $rows->flatMap(function ($l) use ($keluar) {
+            $out     = $keluar[$l->id] ?? [];
+            $sendiri = (int) ($out[trim((string) $l->assy)]['qty'] ?? 0);
+            $qty     = max(0, (int) $l->qty);
+            $sumber  = fn (string $assy, string $assycode, int $qty, int $out) => (object) [
                 'id'          => (int) $l->id,
-                'assy'        => (string) $l->assy,
-                'assycode'    => (string) $l->assycode,
+                'pindahan_id' => null,
+                'assy'        => $assy,
+                'assycode'    => $assycode,
+                'carline'     => $l->carline,
                 // Kolom DATETIME dibaca sebagai teks 'Y-m-d H:i:s'; tanpa Carbon per baris.
                 'date'        => substr((string) $l->listing_date_time, 0, 10),
-                'qty'         => (int) $l->qty,
+                'qty'         => $qty,
                 'keluar'      => $out,
-                'sisa'        => (int) $l->qty - $out,
+                'sisa'        => $qty - $out,
                 'seq'         => (int) $l->seq,
                 'plt'         => $l->plt,
                 'mode'        => $l->mode,
@@ -86,27 +95,108 @@ class SaldoService
                 'snpa'        => $l->snpa,
                 'is_overtime' => (int) $l->is_overtime,
             ];
-        })->values();
+
+            $hasil = $qty > 0 || $sendiri !== 0 ? [$sumber((string) $l->assy, (string) $l->assycode, $qty, $sendiri)] : [];
+
+            // SIREP mengganti assy listing ini sesudah di-generate: yang sudah keluar milik assy
+            // LAMA (saldonya minus), dan assy baru tetap butuh penuh.
+            foreach ($out as $assy => $o) {
+                if ((string) $assy !== trim((string) $l->assy) && $o['qty'] !== 0) {
+                    $hasil[] = $sumber((string) $assy, $o['assycode'], 0, $o['qty']);
+                }
+            }
+
+            return $hasil;
+        });
+
+        return $this->pindahan($conveyor)->concat($listing)->values();
     }
 
     /**
-     * Qty yang sudah keluar per listing_id: baris jadwal yang terkunci.
+     * Saldo pindahan conveyor ini sebagai sumber saldo, urut FIFO (batas arsip, id).
+     * Saldo pindahan dari arsip sebelum conveyor (terakhir kali) pindah ke per CO tidak
+     * dihitung: sumbernya milik masa verifikasi lama, sama seperti listing-nya.
+     */
+    private function pindahan(MasterConveyor $conveyor): Collection
+    {
+        $sejak = $conveyor->generate_mode_since ? Carbon::parse($conveyor->generate_mode_since)->format('Y-m-d') : null;
+
+        $rows = SaldoPindahan::where('conveyor_id', $conveyor->id)
+            ->when($sejak, fn ($q) => $q->where('batas_tanggal', '>', $sejak))
+            ->orderBy('batas_tanggal')
+            ->orderBy('id')
+            ->toBase()
+            ->get(['id', 'assy', 'assycode', 'carline', 'seq', 'plt', 'mode', 'snp', 'snpa', 'qty', 'batas_tanggal']);
+
+        $keluar = $this->keluarPerPindahan($rows->pluck('id')->all());
+
+        return $rows->map(function ($p) use ($keluar) {
+            $out = (int) ($keluar[$p->id] ?? 0);
+
+            return (object) [
+                'id'          => -(int) $p->id,
+                'pindahan_id' => (int) $p->id,
+                'assy'        => (string) $p->assy,
+                'assycode'    => (string) $p->assycode,
+                'carline'     => $p->carline,
+                'date'        => Carbon::parse($p->batas_tanggal)->subDay()->format('Y-m-d'),
+                'qty'         => (int) $p->qty,
+                'keluar'      => $out,
+                'sisa'        => (int) $p->qty - $out,
+                'seq'         => (int) $p->seq,
+                'plt'         => $p->plt,
+                'mode'        => $p->mode,
+                'snp'         => $p->snp,
+                'snpa'        => $p->snpa,
+                'is_overtime' => 0,
+            ];
+        });
+    }
+
+    /**
+     * Qty yang sudah keluar per saldo_pindahan_id: baris jadwal yang terkunci.
+     *
+     * @param  array<int, int>  $ids
+     * @return array<int, int>
+     */
+    public function keluarPerPindahan(array $ids): array
+    {
+        $hasil = [];
+
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            AssySchedule::whereIn('saldo_pindahan_id', $chunk)
+                ->where('is_lock', '!=', 0)
+                ->groupBy('saldo_pindahan_id')
+                ->selectRaw('saldo_pindahan_id, SUM(qty) AS keluar')
+                ->pluck('keluar', 'saldo_pindahan_id')
+                ->each(function ($qty, $id) use (&$hasil) {
+                    $hasil[(int) $id] = (int) $qty;
+                });
+        }
+
+        return $hasil;
+    }
+
+    /**
+     * Qty yang sudah keluar per listing_id dan assy: baris jadwal yang terkunci. Assy dibaca dari
+     * jadwalnya, bukan dari listing, karena SIREP bisa mengganti assy listing sesudah di-generate.
      *
      * @param  array<int, int>  $listingIds
-     * @return array<int, int>
+     * @return array<int, array<string, array{qty:int, assycode:string}>>
      */
     public function keluarPerListing(array $listingIds): array
     {
         $hasil = [];
 
-        foreach (array_chunk($listingIds, 1000) as $ids) {
+        foreach (array_chunk(array_values(array_unique($listingIds)), 1000) as $ids) {
             AssySchedule::whereIn('listing_id', $ids)
                 ->where('is_lock', '!=', 0)
-                ->groupBy('listing_id')
-                ->selectRaw('listing_id, SUM(qty) AS keluar')
-                ->pluck('keluar', 'listing_id')
-                ->each(function ($qty, $id) use (&$hasil) {
-                    $hasil[(int) $id] = (int) $qty;
+                ->groupBy('listing_id', 'assy')
+                ->selectRaw('listing_id, assy, MAX(assycode) AS assycode, SUM(qty) AS keluar')
+                ->toBase()
+                ->get()
+                ->each(function ($r) use (&$hasil) {
+                    $hasil[(int) $r->listing_id][trim((string) $r->assy)] = ['qty' => (int) $r->keluar, 'assycode' => (string) $r->assycode];
                 });
         }
 
@@ -129,7 +219,9 @@ class SaldoService
     }
 
     /**
-     * Demand penuh dan penanda lembur SIREP per tanggal, untuk CoSequence.
+     * Demand penuh dan penanda lembur SIREP per tanggal, untuk CoSequence. Saldo pindahan
+     * tidak ikut: itu sisa dari listing yang sudah diarsip, bukan permintaan pada tanggal
+     * tertentu, jadi tidak boleh menambah hari atau CO di urutan.
      *
      * @return array<string, array{demand:int, sirep_overtime:bool}>
      */
@@ -137,6 +229,9 @@ class SaldoService
     {
         $hari = [];
         foreach ($listings as $l) {
+            if (!empty($l->pindahan_id)) {
+                continue;
+            }
             $hari[$l->date] ??= ['demand' => 0, 'sirep_overtime' => false];
             $hari[$l->date]['demand'] += $l->qty;
             $hari[$l->date]['sirep_overtime'] = $hari[$l->date]['sirep_overtime'] || $l->is_overtime === 1;

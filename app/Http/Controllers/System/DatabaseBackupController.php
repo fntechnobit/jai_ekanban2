@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\System;
 
 use App\Http\Controllers\Controller;
+use App\Support\MysqlDump;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -196,65 +197,103 @@ class DatabaseBackupController extends Controller
                 . "-- Tabel lainnya (master, balance, user, menu, dll) disertakan utuh.\n\n";
         }
 
-        return response()->streamDownload(function () use ($commands, $header) {
+        // Semua dump dibuat dan diperiksa DULU, baru dikirim. Kalau mysqldump gagal, halaman
+        // menampilkan pesannya; dulu browser tetap menerima file .sql kecil berisi teks error
+        // yang terlihat seperti backup berhasil.
+        @set_time_limit(0);
+        try {
+            $berkas = $this->buatDump($commands);
+        } catch (\RuntimeException $e) {
+            report($e);
+
+            return back()->withErrors(['error' => 'Backup gagal, tidak ada file yang diunduh. ' . $e->getMessage()]);
+        }
+
+        $respons = response()->streamDownload(function () use ($berkas, $header) {
             @set_time_limit(0);
-
-            if ($header !== '') {
-                echo $header;
-            }
-
-            foreach ($commands as $cmd) {
-                if (!$this->streamCommand($cmd)) {
-                    break;
+            echo $header;
+            foreach ($berkas as $file) {
+                $in = fopen($file, 'rb');
+                while ($in && !feof($in)) {
+                    echo fread($in, 1048576);
+                    flush();
                 }
+                if ($in) {
+                    fclose($in);
+                }
+                @unlink($file);
             }
         }, $filename, [
             'Content-Type'        => 'application/octet-stream',
             'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            // Dengan ukuran ini browser tahu bila unduhan terputus di tengah jalan.
+            'Content-Length'      => (string) (strlen($header) + array_sum(array_map('filesize', $berkas))),
             'Cache-Control'       => 'no-store, no-cache, must-revalidate',
             'Pragma'              => 'no-cache',
         ]);
+
+        // Halaman menunggu cookie ini untuk tahu unduhannya sudah mulai.
+        if (preg_match('/^[a-z0-9]{6,20}$/', $tanda = (string) $request->input('tanda', ''))) {
+            $respons->headers->setCookie(cookie('backup_' . $tanda, '1', 5, null, null, null, false));
+        }
+
+        return $respons;
     }
 
     /**
-     * Jalankan satu perintah mysqldump dan teruskan output-nya ke browser.
-     * Mengembalikan false bila gagal, agar perintah berikutnya tidak dijalankan.
+     * Jalankan mysqldump ke file sementara, satu file per perintah.
+     *
+     * mysqldump menulis ke file (--result-file) lalu file itu dialirkan. Membaca output mysqldump
+     * langsung lewat pipe proc_open sangat lambat di PHP Windows (diukur 22-12-2026: 213 MB lebih
+     * dari 7 menit lewat pipe, ±5 detik lewat file).
+     *
+     * @param  array<int, string>  $commands
+     * @return array<int, string>  file berurutan; penerima wajib menghapusnya
+     *
+     * @throws \RuntimeException
      */
-    private function streamCommand(string $cmd): bool
+    private function buatDump(array $commands): array
     {
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
-
-        $process = proc_open($cmd, $descriptors, $pipes);
-
-        if (!is_resource($process)) {
-            echo "\n-- ERROR: Gagal menjalankan mysqldump.\n";
-            return false;
+        $folder = storage_path('app/backup-tmp');
+        if (!is_dir($folder) && !@mkdir($folder, 0755, true) && !is_dir($folder)) {
+            throw new \RuntimeException("Folder sementara tidak bisa dibuat: {$folder}");
         }
 
-        fclose($pipes[0]);
-
-        while (!feof($pipes[1])) {
-            echo fread($pipes[1], 8192);
-            flush();
+        // Sisa unduhan yang mati di tengah jalan (Apache dimatikan): isinya seluruh database.
+        foreach (glob($folder . DIRECTORY_SEPARATOR . 'dump_*.sql') ?: [] as $lama) {
+            if (@filemtime($lama) < time() - 6 * 3600) {
+                @unlink($lama);
+            }
         }
 
-        $stderr = stream_get_contents($pipes[2]);
+        $berkas = [];
+        // File sementara selalu dihapus, juga bila browser memutus unduhan di tengah jalan.
+        register_shutdown_function(function () use (&$berkas) {
+            foreach ($berkas as $f) {
+                @unlink($f);
+            }
+        });
 
-        fclose($pipes[1]);
-        fclose($pipes[2]);
+        foreach ($commands as $cmd) {
+            $berkas[] = $file = $folder . DIRECTORY_SEPARATOR . 'dump_' . str_replace('.', '', uniqid('', true)) . '.sql';
 
-        $exitCode = proc_close($process);
+            $process = proc_open($cmd . ' --result-file=' . escapeshellarg($file),
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (!is_resource($process)) {
+                throw new \RuntimeException('mysqldump tidak bisa dijalankan.');
+            }
+            fclose($pipes[0]);
+            stream_get_contents($pipes[1]);
+            $stderr = trim((string) stream_get_contents($pipes[2]));
+            fclose($pipes[1]);
+            fclose($pipes[2]);
 
-        if ($exitCode !== 0) {
-            echo "\n-- MYSQLDUMP ERROR (exit {$exitCode}): " . $stderr . "\n";
-            return false;
+            if (($kode = proc_close($process)) !== 0 || !is_file($file)) {
+                throw new \RuntimeException("mysqldump gagal (exit {$kode}): " . mb_substr($stderr, 0, 300));
+            }
         }
 
-        return true;
+        return $berkas;
     }
 
     /**
@@ -263,32 +302,6 @@ class DatabaseBackupController extends Controller
      */
     private function findMysqldump(): ?string
     {
-        $candidates = [
-            'C:\\xampp\\mysql\\bin\\mysqldump.exe',
-            'C:\\xampp64\\mysql\\bin\\mysqldump.exe',
-            'C:\\wamp64\\bin\\mysql\\mysql8.0.27\\bin\\mysqldump.exe',
-            'C:\\wamp\\bin\\mysql\\mysql8.0.27\\bin\\mysqldump.exe',
-            '/usr/bin/mysqldump',
-            '/usr/local/bin/mysqldump',
-            '/opt/homebrew/bin/mysqldump',
-            'mysqldump',      // PATH fallback (Unix)
-            'mysqldump.exe',  // PATH fallback (Windows)
-        ];
-
-        foreach ($candidates as $path) {
-            if (file_exists($path)) {
-                return $path;
-            }
-        }
-
-        // Last resort: check PATH using `where` (Windows) or `which` (Unix)
-        $which = PHP_OS_FAMILY === 'Windows' ? 'where mysqldump 2>NUL' : 'which mysqldump 2>/dev/null';
-        $result = trim(shell_exec($which) ?? '');
-
-        if ($result && file_exists($result)) {
-            return $result;
-        }
-
-        return null;
+        return MysqlDump::find();
     }
 }

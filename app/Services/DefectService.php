@@ -4,12 +4,14 @@ namespace App\Services;
 
 use App\Enums\CircuitType;
 use App\Imports\CuttingStoImport;
+use App\Models\MasterConveyor;
 use App\Models\DefectLogCircuit;
 use App\Models\DefectLogShikake;
 use App\Models\KanbanBalanceCircuit;
 use App\Models\KanbanBalanceShikake;
 use App\Models\MasterCircuit;
 use App\Models\MasterShikake;
+use App\Support\StoBerulang;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -66,13 +68,7 @@ class DefectService
             // JAM = 1 kanban untuk 2 circuit: tampilkan kedua CCT
             ->editColumn('cct_no', fn ($row) => $row->cct_no_2 ? $row->cct_no . ' / ' . $row->cct_no_2 : $row->cct_no)
             ->editColumn('cct_code', fn ($row) => $row->cct_code_2 ? $row->cct_code . ' / ' . $row->cct_code_2 : $row->cct_code)
-            ->addColumn('balance_display', function ($row) {
-                $balance = (int) $row->balance;
-                if ($balance > 0) {
-                    return '<span class="badge bg-success">' . number_format($balance) . '</span>';
-                }
-                return '<span class="badge bg-secondary">0</span>';
-            })
+            ->addColumn('balance_display', fn ($row) => AdditionService::balanceBadge((int) $row->balance))
             ->addColumn('action', function ($row) {
                 $balance = (int) $row->balance;
                 // Jumlah shift tidak lagi tersimpan per conveyor; entri manual
@@ -148,13 +144,7 @@ class DefectService
             ->addColumn('kode_shikake', function ($row) {
                 return MasterShikake::resolveIdentifier($row);
             })
-            ->addColumn('balance_display', function ($row) {
-                $balance = (int) $row->balance;
-                if ($balance > 0) {
-                    return '<span class="badge bg-success">' . number_format($balance) . '</span>';
-                }
-                return '<span class="badge bg-secondary">0</span>';
-            })
+            ->addColumn('balance_display', fn ($row) => AdditionService::balanceBadge((int) $row->balance))
             ->addColumn('action', function ($row) {
                 $balance = (int) $row->balance;
                 // Jumlah shift tidak lagi tersimpan per conveyor; entri manual
@@ -292,17 +282,14 @@ class DefectService
                 'meta' => $meta
             ]);
 
+            // Conveyor dikunci lebih dulu, lihat AdditionService::recordAddition().
+            MasterConveyor::withoutGlobalScope('restrictedByArea')->whereKey($conveyorId)->lockForUpdate()->first(['id']);
+
             // 1. Get current balance
             if ($type === 'circuit') {
-                $balance = KanbanBalanceCircuit::where([
-                    'conveyor_id' => $conveyorId,
-                    'master_circuit_id' => $params['master_circuit_id'],
-                ])->first();
+                $balance = KanbanBalanceCircuit::kunci($conveyorId, (int) $params['master_circuit_id']);
             } else {
-                $balance = KanbanBalanceShikake::where([
-                    'conveyor_id' => $conveyorId,
-                    'master_shikake_id' => $params['master_shikake_id'],
-                ])->first();
+                $balance = KanbanBalanceShikake::kunci($conveyorId, (int) $params['master_shikake_id']);
             }
 
             if (!$balance) {
@@ -313,7 +300,7 @@ class DefectService
 
             // 2. Validate: cannot reduce more than available
             if ($qtyDefect > $balanceBefore) {
-                throw new \Exception("Cannot reduce {$qtyDefect} from balance {$balanceBefore}. Maximum reduction is {$balanceBefore}.");
+                throw new \Exception("Cannot reduce {$qtyDefect} from balance {$balanceBefore}. Maximum reduction is " . max(0, $balanceBefore) . '.');
             }
 
             // 3. Validate: qty must be positive
@@ -390,6 +377,7 @@ class DefectService
         $importer = new CuttingStoImport($conveyorId);
         $matched = $importer->parse($filePath);
         $notFoundCodes = $importer->getNotFoundCodes();
+        [$matched, $berulang] = StoBerulang::tandai('defect', 'circuit', $conveyorId, $matched);
 
         return [
             'total_rows'      => $importer->getTotalRows(),
@@ -398,6 +386,7 @@ class DefectService
             'total_qty'       => array_sum(array_column($matched, 'qty')),
             'not_found_codes' => $notFoundCodes,
             'not_found_count' => count($notFoundCodes),
+            'berulang'        => $berulang,
         ];
     }
 

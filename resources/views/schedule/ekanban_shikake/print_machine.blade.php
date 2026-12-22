@@ -196,11 +196,11 @@
         };
     </script>
     <script src="{{ asset('js/qz-tray.js') }}"></script>
-    <script src="{{ asset('js/qz-print.js') }}"></script>
-    <script src="{{ asset('js/kanban-bulk-print.js') }}"></script>
+    <script src="{{ asset('js/qz-print.js') }}?v={{ filemtime(public_path('js/qz-print.js')) }}"></script>
+    <script src="{{ asset('js/kanban-bulk-print.js') }}?v={{ filemtime(public_path('js/kanban-bulk-print.js')) }}"></script>
     <script src="{{ asset('js/crypto-js.min.js') }}"></script>
     <script src="{{ asset('js/html2canvas.min.js') }}"></script>
-    <script src="{{ asset('js/print-selection-guard.js') }}"></script>
+    <script src="{{ asset('js/print-selection-guard.js') }}?v={{ filemtime(public_path('js/print-selection-guard.js')) }}"></script>
 
     <script>
         var qz = window.qz;
@@ -678,7 +678,7 @@
             // Print button handler
             $(document).on('click', '.btn-print', function() {
                 var groupId = $(this).data('group-id');
-                printShikake(groupId);
+                PrintSelectionGuard.selamaPrint(() => printShikake(groupId));
             });
 
             // Re-sync the "check all" checkbox whenever the table redraws (page change,
@@ -742,7 +742,7 @@
                     labels: selectionLabels
                 });
                 if (!ids || !ids.length) return;
-                printShikake(ids.join(','));
+                PrintSelectionGuard.selamaPrint(() => printShikake(ids.join(',')));
             });
         });
 
@@ -880,7 +880,7 @@
             // Overlay loading yang memblokir interaksi selama tiket disiapkan dan (mode
             // gabungan) dikirim. Di mode per kanban, KanbanBulkPrint.run menggantinya
             // dengan modal progress; semua jalur error di bawah memanggil Swal.fire lagi.
-            Swal.fire({
+            const tampilkanProses = () => Swal.fire({
                 title: 'Memproses Print...',
                 html: 'Menyiapkan data...',
                 allowOutsideClick: false,
@@ -888,6 +888,7 @@
                 showConfirmButton: false,
                 didOpen: () => Swal.showLoading()
             });
+            tampilkanProses();
             const setPrintProgress = function (msg) {
                 const el = Swal.getHtmlContainer();
                 if (el) el.textContent = msg;
@@ -897,26 +898,38 @@
             let holder = null;
             let plan;
             let sentToPrinter = false;
+            // Izin cetak dilepas lagi bila print batal sebelum ada tiket yang dikirim.
+            let izin = false;
+            let siapKirim = false;
+            const printUrl = "{{ route('schedule.ekanban-shikake.print') }}";
+            const csrf = '{{ csrf_token() }}';
             try {
                 // Step 0: Authorization pre-check (must happen before any physical printing)
                 setPrintProgress('Memeriksa izin cetak...');
-                const authResponse = await fetch("{{ route('schedule.ekanban-shikake.print') }}", {
+                const authData = await PrintSelectionGuard.mintaIzin(printUrl, csrf, ids, tampilkanProses);
+                if (authData.dibatalkan) return;
+                if (!authData.ok) {
+                    if (authData.muat_ulang) {
+                        selectedIds.clear();
+                        await reloadTableAsync();
+                    }
+                    Swal.fire('Error!', authData.message || 'Anda tidak diizinkan mencetak ulang kanban ini.', 'error');
+                    return;
+                }
+
+                izin = true;
+
+                // Step 1: ambil HTML tiket (tidak mengubah data). POST: daftar id batch besar melebihi
+                // batas panjang URL Apache (±500 kanban).
+                setPrintProgress('Mengambil data kanban...');
+                const previewResponse = await fetch("{{ route('schedule.ekanban-shikake.print-preview') }}", {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': '{{ csrf_token() }}'
                     },
-                    body: JSON.stringify({ ids: ids, check_only: true })
+                    body: JSON.stringify({ ids: ids, mode: 'print' })
                 });
-                const authData = await authResponse.json();
-                if (!authData.ok) {
-                    Swal.fire('Error!', authData.message || 'Anda tidak diizinkan mencetak ulang kanban ini.', 'error');
-                    return;
-                }
-
-                // Step 1: Fetch HTML payload via GET with print mode (no side effects)
-                setPrintProgress('Mengambil data kanban...');
-                const previewResponse = await fetch("{{ route('schedule.ekanban-shikake.print-preview') }}?ids=" + encodeURIComponent(ids) + "&mode=print");
                 
                 if (!previewResponse.ok) {
                     Swal.fire('Error!', 'Failed to get print data (HTTP ' + previewResponse.status + ')', 'error');
@@ -1030,6 +1043,7 @@
                 if (!plan.groups.length) {
                     throw new Error('Tidak ada tiket untuk kanban yang dipilih.');
                 }
+                siapKirim = true;
             } catch (err) {
                 console.error('Print error:', err);
                 if (holder) holder.innerHTML = '';
@@ -1052,6 +1066,8 @@
                         + '<small>' + $('<div>').text(err.toString()).html() + '</small>', 'error');
                 }
                 return;
+            } finally {
+                if (izin && !sentToPrinter && !siapKirim) PrintSelectionGuard.lepasIzin(printUrl, csrf, ids);
             }
 
             // Kirim PER KANBAN: tiap kanban satu job QZ, lalu status printed kanban itu
@@ -1076,6 +1092,7 @@
             result.items.forEach(function (it) {
                 if (it.status === S.SKIPPED || it.status === S.RENDER_FAILED) selectedIds.add(it.id);
             });
+            if (selectedIds.size) PrintSelectionGuard.lepasIzin(printUrl, csrf, Array.from(selectedIds).join(','));
             // Laporan muncul SESUDAH tabel dimuat ulang, jadi yang terlihat di layar
             // sudah status terbaru dari database.
             await reloadTableAsync();

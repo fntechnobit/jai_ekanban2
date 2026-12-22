@@ -7,6 +7,7 @@ use App\Models\ListingStage;
 use App\Models\MasterConveyor;
 use App\Services\Listing\SyncActivity;
 use App\Services\Schedule\DayScheduleBuilder;
+use App\Services\Schedule\ScheduleCleanupService;
 use App\Services\Schedule\ShiftCapacityCalculator;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -222,8 +223,9 @@ class AssySchedulerService
 
         if (!empty($belumTerjadwal)) {
             $message .= ' Sebagian listing belum terjadwal karena seluruh shift hari itu sudah '
-                . 'diverifikasi: ' . implode(', ', $belumTerjadwal) . '. Unverify shift terkait '
-                . 'lalu generate ulang untuk memasukkannya.';
+                . 'diverifikasi: ' . implode(', ', $belumTerjadwal) . '. Bila kanbannya belum '
+                . 'dicetak, unverify shift itu lalu generate ulang. Bila sudah dicetak, masukkan kekurangannya '
+                . 'lewat Listing Manual di hari berikutnya.';
         }
 
         // Rekonsiliasi kini satu-satunya jalan listing yang dibatalkan PPC keluar dari
@@ -554,16 +556,11 @@ class AssySchedulerService
     public function deleteSchedules($startDate, $endDate, $conveyorId = null)
     {
         try {
-            // Baris hasil Generate Kanban per CO hanya dihapus lewat Batal di halamannya.
-            $query = AssySchedule::whereDate('schedule', '>=', $startDate)
-                ->whereDate('schedule', '<=', $endDate)
-                ->whereNull('generation_id');
-
-            if ($conveyorId) {
-                $query->where('conveyor_id', $conveyorId);
-            }
-
-            $deletedCount = $query->delete();
+            // Hanya jadwal yang belum diverifikasi dan belum punya kanban. Shift terkunci dibuka lewat
+            // Unverify, hasil Generate Kanban per CO lewat Batal; keduanya mengembalikan saldonya.
+            $deletedCount = app(ScheduleCleanupService::class)->deleteUnlockedSchedulesInRange(
+                Carbon::parse($startDate)->startOfDay(), Carbon::parse($endDate)->endOfDay(), $conveyorId ? (int) $conveyorId : null
+            );
 
             return [
                 'success' => true,
