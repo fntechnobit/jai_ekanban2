@@ -143,9 +143,9 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <header class="band"><div class="in">
 <h1>Generate kanban per CO, selalu 2 CO di depan</h1>
 <p>Qty dari SIREP masuk sebagai saldo assy. Saat di-generate menjadi kanban, qty itu keluar dari saldo. Tidak ada verifikasi: pilih CO, atur qty bila perlu, generate, lalu print di halaman Print Cutting dan Print Shikake. Kapasitas conveyor hanya memberi peringatan.</p>
-<small>Konsep revisi 5, 16 Desember 2026. Belum diimplementasi. Menggantikan usulan 26 November (generate per tanggal verifikasi).</small>
+<small>Konsep revisi 5, 16 Desember 2026. Belum diimplementasi. Menggantikan usulan 26 November (generate per tanggal verifikasi). Batas data diubah dari 3 bulan menjadi 1 bulan pada 22 Desember 2026.</small>
 </div></header>
-<nav aria-label="Bagian"><div class="in"><a href="index.html">Buka simulasi</a><a href="#arti">Arti +2 CO</a><a href="#saldo">Saldo assy</a><a href="#kap">Kapasitas</a><a href="#atur">Atur qty</a><a href="#master">Data master</a><a href="#beda">Yang berubah</a><a href="#aturan">Aturan main</a><a href="#data">Data 3 bulan</a><a href="#sistem">Perubahan sistem</a><a href="#tahap">Tahapan</a><a href="#putus">Keputusan</a><a href="rencana.html">Rencana implementasi</a></div></nav>
+<nav aria-label="Bagian"><div class="in"><a href="index.html">Buka simulasi</a><a href="#arti">Arti +2 CO</a><a href="#saldo">Saldo assy</a><a href="#kap">Kapasitas</a><a href="#atur">Atur qty</a><a href="#master">Data master</a><a href="#beda">Yang berubah</a><a href="#aturan">Aturan main</a><a href="#data">Data 1 bulan</a><a href="#sistem">Perubahan sistem</a><a href="#tahap">Tahapan</a><a href="#putus">Keputusan</a><a href="rencana.html">Rencana implementasi</a></div></nav>
 
 <main>
 <section class="band" id="layar"><div class="in">
@@ -169,6 +169,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <p>Data SIREP tidak pernah berubah dan tidak pernah ditahan. Yang berubah hanya saldo di e-Kanban: berkurang saat generate, kembali saat generate dibatalkan.</p>
 <p>Generate tidak bisa melebihi saldo, jadi saldo tidak pernah minus. Isi qty yang melebihi saldo langsung diturunkan ke batas saldonya.</p>
 <p>Saldo yang tidak terpakai di CO yang jam rakitnya sudah lewat otomatis pindah ke CO, shift, atau hari berikutnya.</p>
+<p>Saldo tidak hangus karena umur. Saat data lama diarsip, sisa saldonya dibawa sebagai saldo pindahan (lihat <a href="#data">Data 1 bulan</a>).</p>
 <p>Saldo assy berbeda dari sisa lot circuit yang sudah ada sekarang. Saldo assy adalah pesanan yang belum dibuatkan kanban. Sisa lot adalah kelebihan pcs dari kanban yang sudah terbit, dan cara hitungnya tidak berubah.</p></div>
 <div><h3>Contoh buku saldo 24012-7XA1E, CV B3-ENG</h3>
 <table><thead><tr><th>Mutasi</th><th class="n">Masuk</th><th class="n">Keluar</th><th class="n">Saldo</th></tr></thead><tbody>
@@ -280,13 +281,14 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 </div></section>
 
 <section class="band" id="data"><div class="in two">
-<div><h2>Aplikasi menyimpan data 3 bulan terakhir</h2>
-<p>Setiap malam, data transaksi yang lebih tua dari 3 bulan dikeluarkan: listing, jadwal, kanban, riwayat print, dan catatan generate. Pekerjaan ini berjalan bertahap supaya tidak membebani server.</p>
-<p>Yang tidak pernah ikut dihapus: semua data master, saldo sisa lot, dan nomor urut terakhir. Pemeriksaan saldo tetap bisa dilakukan karena memakai catatan tertua yang masih ada sebagai saldo awal.</p></div>
+<div><h2>Aplikasi menyimpan data 1 bulan terakhir</h2>
+<p>Setiap tanggal 1 dini hari, data transaksi sebelum awal bulan lalu dipindahkan ke file arsip lalu dihapus dari database: listing, jadwal, kanban, riwayat print, dan catatan generate. Jadi database selalu berisi bulan lalu secara utuh ditambah bulan berjalan. Pekerjaan ini berjalan bertahap supaya tidak membebani server. Selain otomatis, ada tombol arsip manual.</p>
+<p>Sisa saldo assy dari data yang diarsip disimpan lebih dulu sebagai <b>saldo pindahan</b>, seperti tutup buku bulanan: rinciannya pergi ke file, saldo akhirnya tetap di aplikasi. Saldo sebelum dan sesudah arsip harus sama; kalau beda, arsip dibatalkan.</p>
+<p>Yang tidak pernah ikut dihapus: semua data master, saldo pindahan terakhir, saldo sisa lot, dan nomor urut terakhir. Pemeriksaan saldo tetap bisa dilakukan karena memakai catatan tertua yang masih ada sebagai saldo awal.</p></div>
 <div><div class="facts" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:0">
-<div><b>194.617</b><span>dari 1.370.150 kanban lebih tua dari 16 September. Hari ini baru 14% yang keluar</span></div>
+<div><b>939.220</b><span>dari 1.552.910 kanban cutting lebih tua dari 1 Desember (backup 22 Des). Arsip pertama mengeluarkan 60%</span></div>
 <div><b>525.518</b><span>kanban cutting dibuat untuk November saja. Tanpa batas, tabelnya terus membesar</span></div></div>
-<p style="margin-top:16px">Karena volume naik, ukuran data 3 bulan tetap akan lebih besar dari sekarang. Batas ini menahan pertumbuhan, bukan mengecilkan database.</p></div>
+<p style="margin-top:16px">Database sekarang 849 MB dan tanpa batas naik sekitar 350 MB per bulan. Dengan batas 1 bulan ukurannya stabil sekitar 0,45–0,85 GB. Menghapus data tidak langsung mengecilkan file database: sesudah arsip pertama, tabel dirapikan sekali di luar jam kerja.</p></div>
 </div></section>
 
 <section class="band tint" id="sistem"><div class="in">
@@ -314,12 +316,12 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <li><h3>Master dulu</h3><ul><li>Nama conveyor lokal, C6 ganda dibereskan</li><li>Salinan master di kanban</li><li>Print dan History membaca salinan</li></ul><p>Bisa dipasang lebih dulu, tanpa menunggu layar baru. Selesai bila mengubah master tidak mengubah tiket lama.</p></li>
 <li><h3>Mesin generate per CO</h3><ul><li>Catatan generate dan ledger per CO</li><li>Saldo assy, batal, listing tidak dibekukan</li><li>Saklar mode lama / baru</li></ul><p>Selesai bila total kanban dan sisa akhir sama dengan cara lama pada salinan data produksi.</p></li>
 <li><h3>Layar dan uji coba</h3><ul><li>Layar Generate Kanban, termasuk buku saldo dan peringatan kapasitas</li><li>Uji satu area, minimal satu minggu</li><li>Uji scan STO dengan issue baru</li></ul><p>Selesai bila perubahan PPC di tengah shift tertangani tanpa kanban kurang.</p></li>
-<li><h3>Semua area</h3><ul><li>Pindah mode di pergantian shift</li><li>Menu verifikasi disembunyikan</li><li>Batas data 3 bulan dinyalakan terakhir</li></ul><p>Pembersihan data menunggu backup penuh yang sudah dicoba dipulihkan.</p></li>
+<li><h3>Semua area</h3><ul><li>Pindah mode di pergantian shift</li><li>Menu verifikasi disembunyikan</li><li>Arsip 1 bulan dinyalakan terakhir</li></ul><p>Pembersihan data menunggu backup penuh yang sudah dicoba dipulihkan.</p></li>
 </ol>
 </div></section>
 
 <section class="band tint" id="putus"><div class="in">
-<h2>Sudah diputuskan (20 Des 2026)</h2>
+<h2>Sudah diputuskan (20 dan 22 Des 2026)</h2>
 <table class="stack"><thead><tr><th>Hal</th><th>Keputusan</th></tr></thead><tbody>
 <tr><td>Aturan +2 CO</td><td>Dihitung dari urutan CO milik CV itu sendiri: CO1–CO4 di setiap shift yang ada di SIREP, ditambah CO5 bila lembur. Print = 2 CO sebelumnya di urutan itu.</td></tr>
 <tr><td>CV yang hanya 1 shift</td><td>Tetap di shift itu. CV yang hanya S1 dicetak di S1 terus: S1 CO3 mencetak S1 CO1 hari berikutnya, tidak lewat S2.</td></tr>
@@ -329,13 +331,13 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <tr><td>Saldo tersisa</td><td>Masuk ke shift atau hari berikutnya. Saldo bisa dipakai kapan saja.</td></tr>
 <tr><td>Menarik assy lebih dulu</td><td>Semua listing yang sudah ada boleh ditarik. Jadwal sesudahnya berkurang dari CO paling akhir.</td></tr>
 <tr><td>Data master di-lock</td><td>Salinan master disimpan di kanban saat generate. Master tetap bisa diedit dan berlaku untuk generate berikutnya.</td></tr>
-<tr><td>Data lebih dari 3 bulan</td><td>Diekspor ke file arsip (JSON atau SQL), lalu dihapus dari database.</td></tr>
+<tr><td>Data lebih dari 1 bulan</td><td>Diekspor ke file arsip (SQL), lalu dihapus dari database. Sisa saldo assy disimpan sebagai saldo pindahan. Diubah 22 Des, sebelumnya 3 bulan.</td></tr>
 <tr><td>Kapasitas conveyor</td><td>Dari SIREP, diperbarui setiap halaman Generate Kanban dibuka.</td></tr>
 <tr><td>Nomor issue</td><td>Per sekali generate, boleh lintas shift.</td></tr>
 <tr><td>Tiket</td><td>Tidak perlu mencantumkan jadwal rakit.</td></tr>
 <tr><td>Batal generate</td><td>Hanya generate terakhir CV yang belum diprint. Yang sudah diprint tidak bisa dibatalkan atau di-void; koreksi lewat Defect atau Addition.</td></tr>
 <tr><td>Halaman Print</td><td>Print Cutting dan Print Shikake tetap seperti sekarang. Aturan print CO1–CO2 dulu tetap berlaku.</td></tr>
-<tr><td>Arsip</td><td>Otomatis tiap bulan, ditambah tombol manual.</td></tr>
+<tr><td>Arsip</td><td>Otomatis tiap tanggal 1 dini hari, ditambah tombol manual.</td></tr>
 <tr><td>Hak Generate dan Batal</td><td>Super Admin dan Admin saja. Operator hanya melihat.</td></tr>
 <tr><td>Shift pada hari 1 shift</td><td>Tetap per CV, memakai Mulai Shift di Master Conveyor. SIREP tidak mengirim shift.</td></tr>
 <tr><td>CO5</td><td>Ada bila SIREP menandai lembur atau qty melebihi kapasitas normal. Qty CO5 dihitung sama seperti penjadwalan assy dari SIREP sekarang.</td></tr>

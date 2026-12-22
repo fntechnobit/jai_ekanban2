@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Rencana implementasi Generate Kanban per CO</title>
-<meta name="claude:search" content="Rencana implementasi halaman Generate Kanban per CO di e-Kanban: prinsip, temuan kode, perubahan tabel dan service, route, tahapan uji coba per conveyor, pengujian, risiko, dan keputusan. Dokumen teknis putih dengan pita hijau toska.">
+<meta name="claude:search" content="Rencana implementasi halaman Generate Kanban per CO di e-Kanban: prinsip, temuan kode, perubahan tabel dan service, route, tahapan uji coba per conveyor, arsip 1 bulan dengan saldo pindahan, pengujian, risiko, dan keputusan. Dokumen teknis putih dengan pita hijau toska.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
 <style>
 :root{color-scheme:light;
@@ -143,9 +143,9 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <header class="band"><div class="in">
 <h1>Rencana implementasi Generate Kanban per CO</h1>
 <p>Menggantikan Schedule Verification secara bertahap, per conveyor. Tabel kanban, halaman Print, History, Defect, Addition, dan Balance Report tetap dipakai. Yang baru adalah cara mengisi tabel itu: per CO, dari saldo SIREP, tanpa verifikasi.</p>
-<small>Rencana 20 Desember 2026, berdasarkan keputusan di halaman konsep. Tahap 1 sampai 3 sudah di-commit ke main 22 Desember 2026. Persiapan tahap 4 dan panduan uji coba C4 dimasukkan 22 Desember 2026.</small>
+<small>Rencana 20 Desember 2026, berdasarkan keputusan di halaman konsep. Tahap 1 sampai 3 sudah di-commit ke main 22 Desember 2026. Persiapan tahap 4 dan panduan uji coba C4 dimasukkan 22 Desember 2026. Arsip 1 bulan dengan saldo pindahan ditambahkan 22 Desember 2026 (rancangan, belum dikerjakan).</small>
 </div></header>
-<nav aria-label="Bagian"><div class="in"><a href="konsep.html">Kembali ke konsep</a><a href="index.html">Simulasi</a><a href="#prinsip">Prinsip</a><a href="#kode">Kondisi kode</a><a href="#data">Perubahan data</a><a href="#logika">Perubahan logika</a><a href="#layar">Halaman</a><a href="#tahap">Tahapan</a><a href="#pindah">Pindah mode</a><a href="#uji">Pengujian</a><a href="#risiko">Risiko</a><a href="#hasil0">Hasil tahap 0</a><a href="#hasil2">Hasil tahap 2</a><a href="#hasil3">Hasil tahap 3</a><a href="#hasil4">Uji coba C4</a><a href="#tanya">Keputusan</a></div></nav>
+<nav aria-label="Bagian"><div class="in"><a href="konsep.html">Kembali ke konsep</a><a href="index.html">Simulasi</a><a href="#prinsip">Prinsip</a><a href="#kode">Kondisi kode</a><a href="#data">Perubahan data</a><a href="#logika">Perubahan logika</a><a href="#arsip">Arsip</a><a href="#layar">Halaman</a><a href="#tahap">Tahapan</a><a href="#pindah">Pindah mode</a><a href="#uji">Pengujian</a><a href="#risiko">Risiko</a><a href="#hasil0">Hasil tahap 0</a><a href="#hasil2">Hasil tahap 2</a><a href="#hasil3">Hasil tahap 3</a><a href="#hasil4">Uji coba C4</a><a href="#tanya">Keputusan</a></div></nav>
 
 <main>
 <section class="band" id="prinsip"><div class="in">
@@ -153,7 +153,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <table class="stack"><thead><tr><th>Prinsip</th><th>Akibatnya</th></tr></thead><tbody>
 <tr><td data-l="Prinsip"><code>assy_schedule</code> hanya berisi qty yang sudah di-generate</td><td data-l="Akibat">Setiap generate menulis baris <code>assy_schedule</code> dengan <code>is_lock = 1</code>. Semua query Print sudah mensyaratkan <code>is_lock != 0</code>, jadi Print, History, Defect, Addition, dan Dashboard tetap jalan tanpa diubah.</td></tr>
 <tr><td data-l="Prinsip">Saran pembagian tidak disimpan</td><td data-l="Akibat">Dihitung ulang setiap halaman dibuka dari listing, saldo, dan kapasitas. Yang disimpan hanya isian manual operator (draft) sampai CO itu di-generate.</td></tr>
-<tr><td data-l="Prinsip">Saldo = listing SIREP − yang sudah di-generate</td><td data-l="Akibat">Dihitung per conveyor × assy, tidak disimpan sebagai angka. Qty yang keluar dicatat FIFO ke baris listing tertua, sehingga relasi <code>listing_id</code> tetap ada untuk arsip dan penelusuran.</td></tr>
+<tr><td data-l="Prinsip">Saldo = saldo pindahan + listing SIREP − yang sudah di-generate</td><td data-l="Akibat">Dihitung per conveyor × assy, tidak disimpan sebagai angka. Qty yang keluar dicatat FIFO ke sumber tertua, sehingga relasi <code>listing_id</code> tetap ada untuk arsip dan penelusuran. Sisa dari data yang sudah diarsip disimpan di <code>saldo_pindahan</code> (lihat <a href="#arsip">Arsip</a>).</td></tr>
 <tr><td data-l="Prinsip">Mode dipilih per conveyor</td><td data-l="Akibat">Satu conveyor memakai verifikasi lama atau generate per CO, tidak pernah keduanya. Uji coba bisa dimulai dari 1 conveyor.</td></tr>
 <tr><td data-l="Prinsip">Kode lama tidak dihapus selama uji coba</td><td data-l="Akibat">Verifikasi, generator per shift, dan penyusun jadwal tetap ada untuk conveyor mode lama, dan menjadi jalan kembali bila uji coba gagal.</td></tr>
 </tbody></table>
@@ -188,8 +188,11 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <tr><td data-l="Tabel"><code>kanban_generation_log</code></td><td data-l="Perubahan">Tambah <code>generation_id</code> dan <code>cutoff</code>. Kunci unik lama diganti menjadi (<code>generation_id</code>, <code>item_type</code>, <code>master_id</code>). Mode baru memakai create, bukan <code>updateOrCreate</code>.</td><td data-l="Untuk">Ledger sisa lot per generate, bisa dibalik tepat.</td></tr>
 <tr><td data-l="Tabel"><code>generate_draft</code> (baru)</td><td data-l="Perubahan">Isian manual: conveyor, tanggal, shift, CO, assy, qty, diubah oleh dan kapan. Dihapus saat CO itu di-generate atau tombol Reset ditekan.</td><td data-l="Untuk">Qty yang diubah dan assy yang ditambah tetap tersimpan sampai di-generate, juga bila dibuka user lain.</td></tr>
 <tr><td data-l="Tabel"><code>kanban_snapshot_circuit</code>, <code>kanban_snapshot_shikake</code> (baru)</td><td data-l="Perubahan">Satu baris per versi kolom master yang tercetak, unik per hash isi. Kanban menunjuk ke sini.</td><td data-l="Untuk">Mengubah master tidak mengubah tiket lama. Ribuan kanban dengan master yang sama memakai satu salinan.</td></tr>
+<tr><td data-l="Tabel"><code>saldo_pindahan</code> (baru, rancangan 22 Des)</td><td data-l="Perubahan">Sisa saldo per conveyor × assy dari data yang diarsip.</td><td data-l="Untuk">Saldo tidak hangus atau ganda saat data lebih dari 1 bulan dihapus. Lihat <a href="#arsip">Arsip</a>.</td></tr>
+<tr><td data-l="Tabel"><code>assy_schedule</code> (rancangan 22 Des)</td><td data-l="Perubahan">Tambah <code>saldo_pindahan_id</code> (nullable).</td><td data-l="Untuk">Jadwal yang mengambil qty dari saldo pindahan.</td></tr>
+<tr><td data-l="Tabel"><code>arsip_log</code> (baru, rancangan 22 Des)</td><td data-l="Perubahan">Satu baris per arsip: batas, waktu, file, jumlah baris, saldo sebelum dan sesudah, hasil.</td><td data-l="Untuk">Bukti arsip dan peringatan bila arsip gagal atau tidak jalan.</td></tr>
 </tbody></table>
-<p class="cap">Saldo, urutan CO, dan jadwal print tidak disimpan sebagai tabel; semuanya dihitung dari data di atas.</p>
+<p class="cap">Saldo berjalan, urutan CO, dan jadwal print tidak disimpan sebagai tabel; semuanya dihitung dari data di atas. Yang disimpan hanya sisa saldo dari data yang sudah diarsip (<code>saldo_pindahan</code>).</p>
 </div></section>
 
 <section class="band tint" id="logika"><div class="in">
@@ -197,7 +200,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <table class="stack"><thead><tr><th>Bagian</th><th>Isi</th></tr></thead><tbody>
 <tr><td data-l="Bagian"><code>Schedule/CoSequence</code> (baru, murni)</td><td data-l="Isi">Urutan CO per conveyor per hari: CO1–CO4 tiap shift yang jalan (<code>resolveShiftCount</code>, <code>runningShifts</code> dengan <code>shift_start</code>), ditambah CO5 bila SIREP menandai lembur (<code>is_overtime</code>) <b>atau</b> <code>isOvertimeDay</code> dari qty. Jadwal print = 2 langkah sebelumnya di urutan itu. Pada hari 1 shift, shift-nya selalu <code>shift_start</code> master (Mulai Shift), tetap per CV.</td></tr>
 <tr><td data-l="Bagian"><code>Schedule/CoPlanner</code> (baru, murni)</td><td data-l="Isi">Saran pembagian seperti di simulasi: saldo per assy dibawa dari hari ke hari, CO yang jam rakitnya lewat tidak diisi lagi, kapasitas per CO dari <code>calculateCutoffDistribution</code>, CO5 shift terakhir menampung sisa hanya bila lembur, isian draft dihormati. Qty CO5 dihitung sama seperti penjadwalan assy dari SIREP sekarang (<code>preMapCutoff5</code>); bila SIREP menandai lembur tetapi qty muat di kapasitas normal, CO5 tetap ada di urutan dengan qty 0.</td></tr>
-<tr><td data-l="Bagian"><code>SaldoService</code> (baru)</td><td data-l="Isi">Masuk = jumlah <code>listing_stage.qty</code> per conveyor × assy dalam batas data. Keluar = jumlah <code>assy_schedule.qty</code> yang terkunci, termasuk hasil verifikasi lama. Available untuk satu CO = saldo − draft assy itu di CO lain.</td></tr>
+<tr><td data-l="Bagian"><code>SaldoService</code> (baru)</td><td data-l="Isi">Masuk = saldo pindahan ditambah jumlah <code>listing_stage.qty</code> per conveyor × assy yang masih ada (rancangan 22 Des; sebelumnya listing dalam batas 3 bulan). Keluar = jumlah <code>assy_schedule.qty</code> yang terkunci, termasuk hasil verifikasi lama. Available untuk satu CO = saldo − draft assy itu di CO lain.</td></tr>
 <tr><td data-l="Bagian"><code>GenerateKanbanService::generate</code> (baru)</td><td data-l="Isi">Hanya Super Admin dan Admin (<code>User::isAdmin</code>, dicek di server). Dalam satu transaksi: kunci conveyor (<code>lockConveyorForScheduling</code>), hitung ulang saldo, tolak bila qty melebihi saldo, buat <code>kanban_generation</code>, tulis baris <code>assy_schedule</code> FIFO per listing, panggil generator, simpan peringatan kapasitas. Token permintaan mencegah klik ganda.</td></tr>
 <tr><td data-l="Bagian"><code>KanbanGeneratorService</code></td><td data-l="Isi">Tambah jalur per generate: kebutuhan per item dari baris generate itu, mulai dari <code>sisa</code> saat ini, nomor issue per generate, nomor urut melanjutkan, pembagian store memakai nomor CO, simpan <code>snapshot_id</code>, catat ledger per generate. Jalur per shift tetap untuk mode lama.</td></tr>
 <tr><td data-l="Bagian">Batal</td><td data-l="Isi">Hanya generate terakhir conveyor itu, dan hanya bila belum ada kanbannya yang diprint (<code>countPrintedKanbans</code>). Sisa lot dibalik dari <code>delta</code> ledger; kanban, ledger, dan baris <code>assy_schedule</code> generate itu dihapus; <code>last_nomor_urut</code> tidak dimundurkan supaya barcode tidak kembar. Yang sudah diprint ditolak dengan pesan "koreksi lewat Defect atau Addition", juga untuk admin. Hanya Super Admin dan Admin.</td></tr>
@@ -205,8 +208,86 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <tr><td data-l="Bagian">Sinkron SIREP</td><td data-l="Isi">Saat halaman Generate Kanban dibuka: kapasitas conveyor dan listing ditarik memakai sinkron yang ada beserta pembatas <code>GuardsGenerate</code>. Sinkron conveyor hanya menulis kapasitas; tidak lagi mengganti nama, menambah, atau menonaktifkan. Conveyor SIREP baru ditampilkan untuk dipilih. Bila SIREP mati, halaman memakai data terakhir dengan jam datanya.</td></tr>
 <tr><td data-l="Bagian">Print</td><td data-l="Isi">Halaman Print Cutting dan Print Shikake tetap seperti sekarang: filter tanggal, shift, dan CO rakit. Query tidak berubah karena baris baru sudah terkunci. Aturan print CO1–CO2 dulu tetap berlaku, dihitung dari kanban yang sudah di-generate. Kolom tiket dibaca dari salinan bila <code>snapshot_id</code> terisi, dari master bila kosong (kanban lama).</td></tr>
 <tr><td data-l="Bagian">Laporan saldo</td><td data-l="Isi"><code>BalanceIntegrityService::carryOverBreaks</code> diurutkan per generate, bukan per tanggal dan shift. <code>BalanceReportService</code> menerima lebih dari satu ledger per shift. <code>BalanceResetService</code> ikut menghapus <code>kanban_generation</code> dan draft.</td></tr>
-<tr><td data-l="Bagian">Arsip 3 bulan</td><td data-l="Isi">Perintah <code>kanban:archive</code>: buat file SQL per bulan dengan logika backup per rentang, cek jumlah baris, lalu hapus bertahap: kanban, ledger, generate, jadwal, listing, log defect dan addition. Master, saldo sisa lot, dan nomor urut terakhir tidak pernah dihapus. Otomatis: Task Scheduler Windows menjalankan <code>php artisan kanban:archive</code> tiap tanggal 1 dini hari, tanpa penjadwal per menit supaya tidak menambah beban server. Manual: tombol "Arsipkan sekarang" di halaman Backup Database untuk Super Admin dan Admin. Setiap jalan dicatat (rentang, jumlah baris, nama file, hasil), dan arsip tidak menghapus apa pun bila pembuatan file gagal.</td></tr>
+<tr><td data-l="Bagian">Arsip 1 bulan (sebelumnya 3 bulan)</td><td data-l="Isi">Batas diubah menjadi 1 bulan pada 22 Des, dengan saldo pindahan supaya saldo tetap utuh; alur lengkapnya di <a href="#arsip">Arsip</a>. Perintah <code>kanban:archive</code>: buat file SQL per bulan dengan logika backup per rentang, cek jumlah baris, lalu hapus bertahap: kanban, ledger, generate, jadwal, listing, log defect dan addition. Master, saldo sisa lot, dan nomor urut terakhir tidak pernah dihapus. Otomatis: Task Scheduler Windows menjalankan <code>php artisan kanban:archive</code> tiap tanggal 1 dini hari, tanpa penjadwal per menit supaya tidak menambah beban server. Manual: tombol "Arsipkan sekarang" di halaman Backup Database untuk Super Admin dan Admin. Setiap jalan dicatat (rentang, jumlah baris, nama file, hasil), dan arsip tidak menghapus apa pun bila pembuatan file gagal.</td></tr>
 </tbody></table>
+</div></section>
+
+<section class="band" id="arsip"><div class="in">
+<h2>Arsip 1 bulan dan saldo pindahan</h2>
+<p>Diputuskan 22 Des 2026: data disimpan 1 bulan di database, bukan 3 bulan. Data yang lebih tua dipindahkan ke file arsip lalu dihapus. Saldo tidak boleh hangus atau membengkak karena arsip, jadi sisa saldo dari data yang diarsip disimpan lebih dulu di tabel <code>saldo_pindahan</code>, seperti tutup buku bulanan: rinciannya pergi ke file, saldo akhirnya tetap di database.</p>
+<div class="facts">
+<div><b>849 MB</b><span>ukuran database pada backup 22 Des 2026</span></div>
+<div><b>74%</b><span>dari ukuran itu adalah satu tabel, <code>assy_schedule_circuit</code></span></div>
+<div><b>±350 MB</b><span>pertumbuhan per bulan (Nov–Des, sekitar 850 ribu kanban circuit per bulan)</span></div>
+<div><b>±0,45–0,85 GB</b><span>ukuran stabil dengan arsip 1 bulan (data 31–62 hari), dibanding ±1,2 GB untuk 3 bulan</span></div>
+</div>
+
+<h3 style="margin-top:32px">Yang harus dicegah</h3>
+<table class="stack"><thead><tr><th>Kejadian</th><th>Akibat tanpa saldo pindahan</th></tr></thead><tbody>
+<tr><td data-l="Kejadian">Listing lama yang masih punya sisa ikut dihapus.</td><td data-l="Akibat">Saldo assy itu hangus.</td></tr>
+<tr><td data-l="Kejadian">Jadwal lama dihapus, listing-nya masih ada.</td><td data-l="Akibat">Keluar hilang, saldo membengkak, dan assy bisa di-generate dua kali.</td></tr>
+<tr><td data-l="Kejadian">Listing dihapus padahal jadwal yang lebih baru mengambil qty darinya.</td><td data-l="Akibat">FK <code>assy_schedule.listing_id</code> memakai <code>ON DELETE CASCADE</code>, dan <code>assy_schedule_circuit</code>/<code>assy_schedule_shikake</code> juga <code>CASCADE</code> ke jadwal: jadwal dan kanban yang masih aktif ikut terhapus.</td></tr>
+<tr><td data-l="Kejadian">Sinkron SIREP menarik lagi listing yang sudah diarsip (halaman Listing Sync bebas memilih rentang tanggal).</td><td data-l="Akibat">Listing masuk lagi tanpa catatan keluar, saldo menjadi ganda.</td></tr>
+</tbody></table>
+
+<h3 style="margin-top:32px">Rancangan</h3>
+<table class="stack"><thead><tr><th>Bagian</th><th>Isi</th></tr></thead><tbody>
+<tr><td data-l="Bagian"><code>saldo_pindahan</code> (baru)</td><td data-l="Isi">Satu baris per conveyor × assy setiap kali arsip: <code>conveyor_id</code>, <code>assy</code>, <code>assycode</code>, <code>qty</code> (boleh minus, bila SIREP mengurangi qty sesudah di-generate), <code>batas_tanggal</code>, <code>arsip_log_id</code>, ringkasan asal (JSON: rentang tanggal, jumlah listing, total masuk dan keluar). Baris pindahan lama ikut digabung ke baris baru lalu diarsip.</td></tr>
+<tr><td data-l="Bagian"><code>assy_schedule.saldo_pindahan_id</code> (baru, nullable)</td><td data-l="Isi">Jadwal yang mengambil qty dari saldo pindahan. Keluar dari saldo pindahan = jumlah <code>qty</code> jadwal terkunci yang menunjuk ke sini, sama seperti <code>listing_id</code>. Tidak ada angka yang di-update manual.</td></tr>
+<tr><td data-l="Bagian"><code>arsip_log</code> (baru)</td><td data-l="Isi">Batas tanggal, mulai, selesai, nama file, jumlah baris per tabel (database dan file), total saldo sebelum dan sesudah, hasil, pesan. Halaman Backup menampilkan arsip terakhir.</td></tr>
+<tr><td data-l="Bagian"><code>SaldoService</code></td><td data-l="Isi">Sumber saldo = saldo pindahan conveyor itu (selalu paling tua di FIFO) + semua listing yang masih ada sejak <code>generate_mode_since</code>. Batas umur <code>BULAN_DATA</code> (3 bulan) dihapus: arsip yang membatasi jumlah data, dan saldo assy tidak lagi hangus karena umur. Sesuai keputusan 20 Des: saldo bisa dipakai kapan saja.</td></tr>
+<tr><td data-l="Bagian">Generate dan Batal</td><td data-l="Isi">Generate mengambil FIFO dari saldo pindahan dulu, lalu listing. Batal tetap menghapus baris <code>assy_schedule</code> generate itu; bila barisnya menunjuk saldo pindahan, saldonya kembali dengan sendirinya.</td></tr>
+<tr><td data-l="Bagian">Sinkron SIREP</td><td data-l="Isi"><code>ListingSyncService</code>, baik otomatis maupun dari halaman Listing Sync, memotong tanggal mulai ke batas arsip terakhir. Listing sebelum batas tidak ditulis, diubah, atau dihapus.</td></tr>
+<tr><td data-l="Bagian">Conveyor mode verifikasi</td><td data-l="Isi">Tidak memakai saldo. Datanya diarsip langsung tanpa saldo pindahan.</td></tr>
+</tbody></table>
+
+<h3 style="margin-top:32px">Alur <code>kanban:archive</code></h3>
+<p>Jalan tiap tanggal 1 pukul 02:00 lewat Task Scheduler Windows, atau dari tombol "Arsipkan sekarang". Batas = tanggal 1 bulan lalu. Contoh: arsip 1 Feb menghapus semua data sebelum 1 Jan, sehingga database selalu berisi bulan lalu secara utuh ditambah bulan berjalan.</p>
+<ol>
+<li><b>Kunci.</b> Generate, Batal, dan ubah draft ditolak selama arsip berjalan, dengan pesan "Arsip sedang berjalan".</li>
+<li><b>Saldo sebelum.</b> Catat saldo setiap conveyor × assy (conveyor <code>per_co</code>).</li>
+<li><b>Saldo pindahan</b>, dalam satu transaksi. Per conveyor × assy: qty = (saldo pindahan lama + listing sebelum batas) − jadwal terkunci sebelum batas yang mengambil dari sumber itu. Jadwal sesudah batas yang mengambil dari sumber yang diarsip dipindah ke saldo pindahan baru (<code>listing_id</code> dikosongkan, <code>saldo_pindahan_id</code> diisi) <b>sebelum</b> listing dihapus, supaya cascade tidak menyentuh jadwal dan kanban aktif. Saldo dihitung ulang tanpa sumber yang akan diarsip dan harus sama dengan langkah 2; kalau beda, transaksi dibatalkan dan arsip berhenti.</li>
+<li><b>File arsip.</b> File SQL per bulan dengan logika backup per rentang. Jumlah baris setiap tabel di file harus sama dengan di database. Gagal: berhenti, belum ada yang dihapus.</li>
+<li><b>Hapus bertahap</b> per 5.000 baris, anak lebih dulu: kanban circuit dan shikake, <code>kanban_generation_log</code>, <code>kanban_generation</code>, <code>generate_draft</code>, <code>assy_schedule</code>, <code>listing_stage</code>, log defect dan addition, saldo pindahan lama.</li>
+<li><b>Saldo sesudah</b> harus sama dengan langkah 2. Kalau beda: <code>arsip_log</code> gagal, peringatan tampil di halaman Backup dan Generate Kanban, dan data bisa dipulihkan dari file langkah 4.</li>
+<li><b>Selesai.</b> Simpan batas arsip baru, buka kunci, tulis <code>arsip_log</code>.</li>
+</ol>
+
+<h3 style="margin-top:32px">Contoh: C4 assy 7YA1A, arsip 1 Feb (batas 1 Jan)</h3>
+<table class="stack"><thead><tr><th>Langkah</th><th>Qty</th></tr></thead><tbody>
+<tr><td data-l="Langkah">Listing Desember</td><td data-l="Qty">1.000</td></tr>
+<tr><td data-l="Langkah">Di-generate di jadwal Desember</td><td data-l="Qty">940</td></tr>
+<tr><td data-l="Langkah">Di-generate 2 Jan dari listing 30 Des</td><td data-l="Qty">30</td></tr>
+<tr><td data-l="Langkah"><b>Saldo sebelum arsip</b></td><td data-l="Qty"><b>30</b></td></tr>
+<tr><td data-l="Langkah">Saldo pindahan = 1.000 − 940 (listing dan jadwal Desember diarsip)</td><td data-l="Qty">60</td></tr>
+<tr><td data-l="Langkah">Jadwal 2 Jan dipindah ke saldo pindahan</td><td data-l="Qty">−30</td></tr>
+<tr><td data-l="Langkah"><b>Saldo sesudah arsip</b></td><td data-l="Qty"><b>30</b> (sama)</td></tr>
+<tr><td data-l="Langkah">Bila jadwal 2 Jan dibatalkan</td><td data-l="Qty">saldo kembali 60</td></tr>
+</tbody></table>
+
+<h3 style="margin-top:32px">Tidak pernah dihapus</h3>
+<p>Master, saldo pindahan terakhir, saldo sisa lot (<code>kanban_balance_circuit</code>/<code>_shikake</code>), nomor urut terakhir, dan salinan master (<code>kanban_snapshot_*</code>) yang masih dipakai kanban tersisa. Kolom <code>last_schedule_id</code> di saldo sisa lot menjadi NULL saat jadwalnya diarsip (FK <code>SET NULL</code>); pemakaiannya dicek saat implementasi.</p>
+
+<h3 style="margin-top:32px">Arsip pertama, dihitung dari backup 22 Des 2026 dengan batas 1 Des</h3>
+<table class="stack"><thead><tr><th>Tabel</th><th>Diarsip</th><th>Dari</th></tr></thead><tbody>
+<tr><td data-l="Tabel"><code>listing_stage</code></td><td data-l="Diarsip">16.142</td><td data-l="Dari">18.307</td></tr>
+<tr><td data-l="Tabel"><code>assy_schedule</code></td><td data-l="Diarsip">16.055</td><td data-l="Dari">21.837</td></tr>
+<tr><td data-l="Tabel"><code>assy_schedule_circuit</code></td><td data-l="Diarsip">939.220 (60%)</td><td data-l="Dari">1.552.910</td></tr>
+<tr><td data-l="Tabel"><code>assy_schedule_shikake</code></td><td data-l="Diarsip">118.524</td><td data-l="Dari">163.629</td></tr>
+</tbody></table>
+<p class="cap">Belum ada conveyor <code>per_co</code> di produksi, dan jadwal Desember yang mengambil listing November = 0, jadi saldo pindahan pertama hanya dibuat untuk conveyor yang sudah <code>per_co</code> saat arsip jalan. Menghapus baris tidak mengecilkan file database: sesudah arsip pertama, <code>OPTIMIZE TABLE</code> dijalankan sekali di luar jam kerja; arsip berikutnya memakai ulang ruang kosong sehingga ukuran berhenti naik.</p>
+
+<h3 style="margin-top:32px">Pengujian sebelum dinyalakan</h3>
+<ul>
+<li>Pada salinan produksi dengan C4 <code>per_co</code>, batas 1 Des: saldo setiap conveyor × assy sama sebelum dan sesudah arsip.</li>
+<li>Halaman Generate Kanban menampilkan angka yang sama sebelum dan sesudah arsip.</li>
+<li>Generate dan Batal sesudah arsip benar, termasuk Batal jadwal yang dipindah ke saldo pindahan.</li>
+<li>Listing Sync dengan rentang lama tidak menulis listing sebelum batas.</li>
+<li>Print, History, dan Balance Report untuk data sesudah batas tidak berubah.</li>
+<li>Arsip dijalankan dua kali berturut-turut: yang kedua tidak mengubah apa pun.</li>
+<li>File arsip berhasil dipulihkan di komputer lain.</li>
+</ul>
+<p class="cap">Status 22 Des 2026: rancangan, belum dikerjakan; <code>SaldoService::BULAN_DATA</code> di kode masih 3. Dikerjakan sesudah perbaikan QR tanpa file, tidak perlu menunggu tahap 5.</p>
 </div></section>
 
 <section class="band" id="layar"><div class="in two">
@@ -237,7 +318,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <li><h3>2. Mesin generate</h3><ul><li>Migrasi tabel dan <code>generate_mode</code></li><li><code>CoSequence</code>, <code>CoPlanner</code>, <code>SaldoService</code></li><li>Generator per generate, Batal</li><li>Penjaga di jalur lama</li></ul><p>Selesai bila, pada salinan data produksi satu minggu, total kanban dan sisa lot akhir per item sama dengan cara lama.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> C4 9–18 Des: 7.816 kanban, sama per item dengan cara lama, sisa lot dan nomor urut akhir juga sama. Lihat <a href="#hasil2">hasil tahap 2</a>.</p></li>
 <li><h3>3. Halaman</h3><ul><li>Controller, view, JS dari simulasi</li><li>Menu; ubah, Generate, dan Batal hanya admin</li><li>Sinkron saat halaman dibuka</li></ul><p>Selesai bila semua langkah di simulasi bisa dilakukan di aplikasi dengan data asli.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> Semua langkah simulasi dicoba di Chrome dengan data C4 dari salinan produksi. Lihat <a href="#hasil3">hasil tahap 3</a>.</p></li>
 <li><h3>4. Uji C4, lalu area Toyota Gedung C</h3><ul><li>Minimal satu minggu</li><li>Print dan aturan CO1–CO2, scan STO dengan nomor issue baru</li><li>Defect, Addition, Balance Report, cek integritas saldo</li><li>Batal sebelum dan sesudah print</li><li>Login operator: tidak bisa mengubah, Generate, atau Batal</li></ul><p>Selesai bila tidak ada kanban kurang atau ganda dan cek integritas saldo bersih.</p><p><b>22 Des: persiapan selesai di lokal.</b> Simulasi 3 hari dengan jam nyata lolos, Balance Report diperbaiki, dan ada perintah pemeriksaan harian. Lihat <a href="#hasil4">uji coba C4</a>.</p></li>
-<li><h3>5. Semua conveyor</h3><ul><li>Pindah mode di awal shift, per area</li><li>Menu verifikasi disembunyikan</li><li>Tombol arsip manual, lalu Task Scheduler bulanan dinyalakan terakhir</li></ul><p>Arsip baru dijalankan setelah file arsip pertama berhasil dipulihkan di komputer lain.</p></li>
+<li><h3>5. Semua conveyor</h3><ul><li>Pindah mode di awal shift, per area</li><li>Menu verifikasi disembunyikan</li><li>Tombol arsip manual, lalu Task Scheduler bulanan dinyalakan terakhir</li></ul><p>Arsip baru dijalankan setelah file arsip pertama berhasil dipulihkan di komputer lain. Arsip 1 bulan dan saldo pindahan boleh dikerjakan dan diuji lebih dulu, terpisah dari tahap ini (lihat <a href="#arsip">Arsip</a>).</p></li>
 </ol>
 </div></section>
 
@@ -269,7 +350,9 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <tr><td data-l="Risiko">Satu conveyor ter-generate dari dua jalur dan kanbannya ganda.</td><td data-l="Penanganan">Mode dicek di server pada verifikasi dan generate, keduanya di dalam kunci conveyor.</td></tr>
 <tr><td data-l="Risiko">Aturan print CO1–CO2 menahan print CO3 bila CO1 baru di-generate sebagian.</td><td data-l="Penanganan">Aturan tetap berlaku (sudah diputuskan) dan hanya menghitung kanban yang sudah di-generate. Diuji di tahap 4.</td></tr>
 <tr><td data-l="Risiko">Penghapusan listing berantai sampai ke kanban.</td><td data-l="Penanganan">Data SIREP tidak berubah dan baris yang punya kanban sudah dilindungi <code>isProtected</code>. Pengaman respons kosong dan penyusutan besar tetap.</td></tr>
-<tr><td data-l="Risiko">Arsip memotong saldo: listing lama terhapus, tetapi qty-nya dipakai generate yang lebih baru.</td><td data-l="Penanganan">Arsip memilih baris listing yang semua jadwalnya juga sudah lewat 3 bulan, mengikuti <code>listing_id</code>.</td></tr>
+<tr><td data-l="Risiko">Arsip memotong saldo: listing lama terhapus, tetapi qty-nya dipakai generate yang lebih baru.</td><td data-l="Penanganan">Sisa saldo dipindah ke <code>saldo_pindahan</code>, dan jadwal yang lebih baru dipindah acuannya sebelum listing dihapus. Saldo sebelum dan sesudah harus sama per conveyor × assy; kalau beda, arsip dibatalkan. Lihat <a href="#arsip">Arsip</a>.</td></tr>
+<tr><td data-l="Risiko">Menghapus listing atau jadwal ikut menghapus kanban aktif lewat FK <code>CASCADE</code>.</td><td data-l="Penanganan">Arsip hanya menghapus jadwal sebelum batas, dan acuan jadwal sesudah batas dipindah lebih dulu. Jumlah baris yang terhapus dicocokkan dengan file arsip.</td></tr>
+<tr><td data-l="Risiko">Sinkron SIREP menarik lagi listing yang sudah diarsip sehingga saldo ganda.</td><td data-l="Penanganan">Sinkron otomatis dan halaman Listing Sync tidak menulis listing sebelum batas arsip terakhir.</td></tr>
 <tr><td data-l="Risiko">Listing SIREP berubah sesudah di-generate. Jarang, tetapi terjadi: 2–17 Des ada 3 qty naik, 2 pindah tanggal, dan 3 listing (900 pcs) hilang dari 6.792.</td><td data-l="Penanganan">Qty naik dan pindah tanggal hanya mengubah saldo. Listing yang hilang sesudah di-generate membuat saldo minus; halaman menampilkannya sebagai peringatan, kanban yang sudah ada tidak diubah.</td></tr>
 <tr><td data-l="Risiko">Nomor issue baru tidak terbaca oleh scan STO atau label.</td><td data-l="Penanganan">Diuji di tahap 4 sebelum diperluas. Barcode tetap unik lewat nomor urut.</td></tr>
 <tr><td data-l="Risiko">Task Scheduler arsip tidak jalan (server mati, task terhapus) tanpa ada yang tahu.</td><td data-l="Penanganan">Halaman Backup menampilkan arsip terakhir dan tanggalnya; tombol manual tetap bisa dipakai kapan saja.</td></tr>
@@ -290,7 +373,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <tr><td data-l="Pemeriksaan">Shift pada hari 1 shift</td><td data-l="Hasil">Semua master <code>shift_start = 1</code> kecuali AB6-67SJ0A. Data lama dengan shift (Feb–Jul) mencatat C1, C6, C9, 12B, AT6, dan AT7 hampir selalu di S2 pada hari 1 shift; AT19, AT11, B3-ENG, dan AT9 berganti-ganti.</td><td data-l="Tindak lanjut">Perlu dipastikan, karena menentukan urutan CO dan jadwal print CV 1 shift.</td></tr>
 <tr><td data-l="Pemeriksaan">Penanda lembur SIREP dan hitungan aplikasi</td><td data-l="Hasil">Pada conveyor yang menghasilkan kanban, Agu–Des: 304 hari SIREP lembur padahal qty muat di kapasitas normal (paling banyak AT19, 12B, C9, B3-ENG), 82 hari sebaliknya, dari 2.147 hari. Penanda lembur sudah terisi untuk sebagian tanggal ke depan.</td><td data-l="Tindak lanjut">Perlu dipastikan, karena CO5 dihitung sebagai satu langkah +2.</td></tr>
 <tr><td data-l="Pemeriksaan">Jangkauan listing</td><td data-l="Hasil">Pada 17 Des pagi: 35 conveyor sudah punya listing 18 Des, 17–19 conveyor untuk 21–23 Des. 39% listing pertama masuk e-Kanban pada hari produksinya, tetapi ini dipengaruhi waktu halaman dibuka karena belum ada penjadwal.</td><td data-l="Tindak lanjut">Cukup untuk +2 CO (paling jauh CO1 besok dicetak 6 jam sebelumnya). Dipastikan dengan <code>sirep:check</code> di server.</td></tr>
-<tr><td data-l="Pemeriksaan">Data lebih dari 3 bulan</td><td data-l="Hasil">Sebelum 17 Sep: 10.834 listing, 4.023 jadwal, 173.178 kanban circuit dari 1,42 juta, 26.374 kanban shikake dari 156 ribu.</td><td data-l="Tindak lanjut">Arsip pertama memindahkan sekitar 12% kanban.</td></tr>
+<tr><td data-l="Pemeriksaan">Data lebih dari 3 bulan</td><td data-l="Hasil">Sebelum 17 Sep: 10.834 listing, 4.023 jadwal, 173.178 kanban circuit dari 1,42 juta, 26.374 kanban shikake dari 156 ribu.</td><td data-l="Tindak lanjut">Arsip pertama memindahkan sekitar 12% kanban. Batas diubah menjadi 1 bulan pada 22 Des; lihat <a href="#arsip">Arsip</a>.</td></tr>
 <tr><td data-l="Pemeriksaan">Nama conveyor di tiket</td><td data-l="Hasil">Tiket mencetak nama dari master conveyor (lewat id). Kolom teks <code>master_circuit.conveyor</code> berbeda untuk sekitar 1.100 circuit (misalnya "CV B3"), tetapi tidak dicetak.</td><td data-l="Tindak lanjut">Tidak perlu diubah. Nama lokal otomatis tampil di tiket dan ikut tersalin.</td></tr>
 </tbody></table>
 <h3 style="margin-top:32px">Diputuskan dari hasil tahap 0 (20 Des 2026)</h3>
@@ -333,7 +416,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 </tbody></table>
 <h3 style="margin-top:32px">Aturan yang ditetapkan saat membuat tahap 2</h3>
 <table class="stack"><thead><tr><th>Hal</th><th>Aturan</th></tr></thead><tbody>
-<tr><td data-l="Hal">Saldo sejak kapan</td><td data-l="Aturan">Dihitung dari listing mulai tanggal conveyor pindah mode (dan tidak lebih tua dari 3 bulan). Listing sebelum itu milik verifikasi lama.</td></tr>
+<tr><td data-l="Hal">Saldo sejak kapan</td><td data-l="Aturan">Dihitung dari listing mulai tanggal conveyor pindah mode (dan tidak lebih tua dari 3 bulan). Listing sebelum itu milik verifikasi lama. Diubah 22 Des: batas 3 bulan diganti saldo pindahan (lihat <a href="#arsip">Arsip</a>); belum diterapkan di kode.</td></tr>
 <tr><td data-l="Hal">CO yang jam rakitnya lewat</td><td data-l="Aturan">Tidak diberi saran dan tidak bisa di-generate; assy-nya diisi ke CO berikutnya.</td></tr>
 <tr><td data-l="Hal">Listing hari depan</td><td data-l="Aturan">Saran hanya memakai listing yang tanggalnya sudah sampai. Menarik assy dari hari lain lewat isian manual (tombol +).</td></tr>
 <tr><td data-l="Hal">CO5 karena tanda lembur SIREP saja</td><td data-l="Aturan">Ada di setiap shift yang jalan hari itu, kapasitasnya 0. Sama dengan simulasi.</td></tr>
@@ -409,11 +492,12 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 </div></section>
 
 <section class="band" id="tanya"><div class="in">
-<h2>Sudah diputuskan (20 Des 2026)</h2>
+<h2>Sudah diputuskan (20 dan 22 Des 2026)</h2>
 <table class="stack ask"><thead><tr><th>Pertanyaan</th><th>Keputusan</th><th>Akibat di rencana</th></tr></thead><tbody>
 <tr><td data-l="Pertanyaan">Halaman Print perlu filter jadwal print?</td><td data-l="Keputusan">Tidak. Print Cutting dan Print Shikake tetap seperti sekarang.</td><td data-l="Akibat">Tidak ada perubahan di halaman Print selain membaca salinan master.</td></tr>
 <tr><td data-l="Pertanyaan">Aturan print CO1–CO2 dulu tetap berlaku?</td><td data-l="Keputusan">Tetap berlaku.</td><td data-l="Akibat">Dihitung dari kanban yang sudah di-generate; diuji di tahap 4.</td></tr>
 <tr><td data-l="Pertanyaan">Arsip otomatis atau manual?</td><td data-l="Keputusan">Otomatis, ditambah manual.</td><td data-l="Akibat">Task Scheduler Windows tiap tanggal 1, dan tombol "Arsipkan sekarang" di halaman Backup.</td></tr>
+<tr><td data-l="Pertanyaan">Berapa lama data disimpan di database?</td><td data-l="Keputusan">1 bulan (22 Des), sebelumnya 3 bulan.</td><td data-l="Akibat">Sisa saldo dari data yang diarsip disimpan di <code>saldo_pindahan</code> supaya saldo tidak hangus atau ganda. Lihat <a href="#arsip">Arsip</a>.</td></tr>
 <tr><td data-l="Pertanyaan">Siapa yang boleh Generate dan Batal?</td><td data-l="Keputusan">Super Admin dan Admin saja. Operator tidak bisa.</td><td data-l="Akibat">Memakai <code>User::isAdmin</code>, dicek di server. Operator hanya melihat halaman.</td></tr>
 </tbody></table>
 </div></section>
