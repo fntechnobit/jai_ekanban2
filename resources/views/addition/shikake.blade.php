@@ -56,7 +56,7 @@
                         <th>Family</th>
                         <th width="5%">QTY</th>
                         <th width="5%">Seq</th>
-                        <th width="8%">Balance</th>
+                        <th width="8%">Balance Sekarang</th>
                         <th width="10%">Action</th>
                     </tr>
                 </thead>
@@ -96,7 +96,7 @@
                     </div>
 
                     <div class="mb-3 text-center">
-                        <label class="form-label">Current Balance</label>
+                        <label class="form-label">Balance Sekarang</label>
                         <div class="fs-3 fw-bold text-success" id="current-balance">0</div>
                     </div>
 
@@ -122,7 +122,7 @@
                             <input type="number" class="form-control text-end" id="qty_addition" name="qty_addition" min="1" required>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label">Balance After</label>
+                            <label class="form-label">Balance Setelah Add</label>
                             <div class="form-control bg-light text-end" id="balance-after">-</div>
                         </div>
                     </div>

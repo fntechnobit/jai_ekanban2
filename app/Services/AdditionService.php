@@ -200,14 +200,16 @@ class AdditionService
     {
         if ($type === 'shikake') {
             $query = AdditionLogShikake::with(['conveyor', 'masterShikake', 'creator'])
-                ->select('addition_log_shikake.*');
+                ->select('addition_log_shikake.*')
+                ->selectSub($this->currentBalanceQuery('shikake'), 'current_balance');
 
             if (!empty($filters['shikake_type'])) {
                 $query->where('shikake_type', $filters['shikake_type']);
             }
         } else {
             $query = AdditionLogCircuit::with(['conveyor', 'masterCircuit', 'creator'])
-                ->select('addition_log_circuit.*');
+                ->select('addition_log_circuit.*')
+                ->selectSub($this->currentBalanceQuery('circuit'), 'current_balance');
         }
 
         if (!empty($filters['date_from'])) {
@@ -278,6 +280,18 @@ class AdditionService
             })
             ->rawColumns(['shift_display', 'type_display', 'qty_display', 'reason_display'])
             ->make(true);
+    }
+
+    /**
+     * Saldo terkini item pada baris history — angka yang sama dengan halaman Add.
+     * balance_after hanya potret saat add; saldo terus berubah oleh verifikasi listing.
+     */
+    private function currentBalanceQuery(string $type): \Illuminate\Database\Query\Builder
+    {
+        return DB::table("kanban_balance_{$type} as b")
+            ->selectRaw('COALESCE(MAX(b.sisa), 0)')
+            ->whereColumn('b.conveyor_id', "addition_log_{$type}.conveyor_id")
+            ->whereColumn("b.master_{$type}_id", "addition_log_{$type}.master_{$type}_id");
     }
 
     /**
