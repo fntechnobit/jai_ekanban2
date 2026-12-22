@@ -31,7 +31,8 @@ Server **tidak** memakai `git pull`. Server dimajukan ke commit yang dipilih, ka
 - PowerShell tetap menjalankan baris berikutnya walau baris sebelumnya gagal. Perintah yang bergantung pada hasil sebelumnya ditulis satu baris dengan `if ($LASTEXITCODE -eq 0) { ... }`.
 - **Kembali ke versi lama = kembalikan kodenya saja** (`git reset --hard <hash lama>`, `optimize:clear`, `up`). Jangan menyarankan `migrate:rollback --step=N`: bila migrate terputus, perintah itu membatalkan migration lama yang dipakai produksi. Karena itu setiap migration baru harus tetap bisa dipakai kode versi sebelumnya.
 - DDL MariaDB tidak bisa di-rollback. Setiap langkah migration baru harus memeriksa dulu apakah sudah dikerjakan (`Schema::hasColumn`, `hasIndex`), supaya migrate yang terputus bisa dijalankan ulang.
-- Waktu paling sepi: **Minggu sesudah pukul 05:00** (tidak ada print). Di hari kerja 05:00–06:30. Malam hari adalah jam kerja shift 2.
+- **Deploy di jam kerja: ±50 PC tetap memakai halaman versi lama sampai di-refresh.** Endpoint yang diubah harus tetap menerima permintaan halaman versi sebelumnya, dan balasannya harus tetap terbaca JS lama. Uji dengan membuka halaman di versi lama, memajukan servernya, lalu melanjutkan print, verify, dan import dari halaman itu.
+- Waktu paling sepi: **Minggu sesudah pukul 05:00** (tidak ada print). Di hari kerja 05:00–06:30, atau 09:00–14:00 dengan pengumuman ke operator. Malam hari adalah jam kerja shift 2.
 
 ## Saat membuat commit
 
@@ -86,7 +87,7 @@ Server **tidak** memakai `git pull`. Server dimajukan ke commit yang dipilih, ka
 
 - **"Kanban sudah printed padahal belum diprint":** database hanya menyimpan print terakhir. Bukti sebenarnya ada di `storage/logs/laravel.log` pada baris `EkanbanCircuit printPreview` / `markPrinted` (dan versi Shikake).
 - **"Qty tidak sesuai kanban yang tercetak":** periksa berurutan (1) apakah shift itu di-unverify lalu diverifikasi ulang sesudah shift berikutnya diverifikasi (stok semu dari versi sebelum 22-12-2026), (2) selisih di `kanban:check-balance` untuk conveyor itu, (3) master shikake yang dihapus, (4) addition/defect yang disimpan saat verifikasi berjalan, (5) `print_count`: Operator tidak bisa mencetak ulang, jadi tiket yang gagal keluar di PC Operator tetap tercatat printed, (6) `print_count > 1` dengan pencetak terakhir Operator: tercetak dari dua layar sekaligus (versi sebelum tabel `cetak_berjalan`), jadi kertasnya dobel, (7) file STO yang sama di-import dua kali (`addition_log_circuit` dengan isi yang sama dalam beberapa menit, `balance_before` bukan 0).
-- **Error acak "Unknown database":** isi `.env` tertukar antar permintaan (versi sebelum `Env::disablePutenv()`).
+- **Error acak "Unknown database" atau "No application encryption key", tabel print yang tiba-tiba kosong, atau mendadak diminta login:** isi `.env` tertukar antar permintaan (versi sebelum `Env::disablePutenv()`).
 - **"Print lambat":** ukur dulu sisi server. Untuk satu batch biasanya kurang dari 0,5 detik. Kalau server cepat, cek PC operator, QZ Tray, dan isi folder `storage/app/public/cache`.
 - **"Kanban assy/shikake tidak muncul":** cek dulu sisa lot di `kanban_generation_log` (carry-over) sebelum memeriksa master data.
 - **Kasus lebih dari 1 bulan lalu:** datanya sudah diarsip. Pulihkan file arsip bulan itu (kartu Arsip Data di halaman Backup) ke database terpisah yang **kosong**, bersama backup penuh bila perlu data master.

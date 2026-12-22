@@ -36,15 +36,27 @@ Developer dan AI agent: setiap commit yang menambah migration, kunci `.env`/conf
 | `ea5c71f` | 22 Des | Import master menolak qty kosong, ekspor Excel hemat memori, cache QR/barcode aman | — |
 | `da604c4`, `bc30cd4` | 22 Des | Menu Schedule Verification hilang sendiri bila semua conveyor aktif sudah memakai Generate per CO | — |
 | `a7ba548` | 22 Des | **Arsip data 1 bulan dengan saldo pindahan**, dan **perbaikan hasil pemeriksaan semua alur** (qty, print, akses, sinkron) | **Migration** (2). Arsip **mati** sampai diaktifkan (lihat bawah). Baca "Yang berubah bagi operator" |
-| (sesudahnya) | 22 Des | Catatan `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md`, dokumen rencana | — |
+| `69b83fc`, `1fd5a25` | 22 Des | Catatan `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md`, dokumen rencana | — |
+| `a9f1fb5` | 22 Des | `kanban:check-balance` dari 75 detik menjadi 11 detik | — |
+| (sesudahnya) | 22 Des | Langkah deploy di jam kerja dan pemantauannya | — |
 
 ### Langkah deploy
 
-Waktu terbaik: **Minggu sesudah pukul 05:00**. Di data November–Desember tidak ada print sama sekali pada jam itu. Kalau harus hari lain, hindari 06:30–09:00 dan 18:30–20:30.
+Waktu terbaik: **saat tidak ada produksi** (Minggu sesudah pukul 05:00, atau hari libur). Di hari kerja, pilih antara 09:00 dan 14:00; hindari 06:30–09:00 dan 18:30–21:00.
+
+**Kalau di jam kerja, sampaikan ke operator 15 menit sebelumnya:**
+
+- Selesaikan print, verifikasi, dan import (STO maupun master) sebelum aplikasi ditutup. Tutup form Verify yang masih terbuka.
+- Selama ±10 menit layar menampilkan "503 Service Unavailable". Halaman itu kembali sendiri, dan tidak perlu login ulang.
+- Sesudah aplikasi terbuka, tekan **F5 sekali** di setiap PC.
+- Kalau muncul **"Status Print Belum Tersimpan"**, tiketnya sudah terkirim ke printer. Jangan print ulang dan jangan tutup halamannya. Tunggu aplikasi terbuka, lalu klik **Simpan Ulang Status**.
+- Kalau import STO terputus, tekan F5, pilih file yang sama, lalu pilih **"Hanya N baris yang belum"**.
+
+Sudah digladikan (22 Des, data produksi, halaman versi lama terbuka di beberapa PC): halaman yang belum di-refresh tetap bisa print dan verify di server baru, dan gambar tiketnya sama persis. Yang tidak bisa sebelum F5 hanya menyimpan Edit di Master Conveyor; formnya diam tanpa pesan.
 
 **Tempel satu blok, lihat hasilnya, baru lanjut ke blok berikutnya.** PowerShell tetap menjalankan baris berikutnya walau baris sebelumnya gagal. Setiap blok diawali `cd`, jadi aman ditempel di jendela PowerShell yang baru.
 
-1. **Backup database** lewat menu System → Backup Database ("Semua Data"). Di versi lama ini bisa 7 menit, dan tulisan "Sedang memproses" hilang lebih dulu. Tunggu sampai browser selesai mengunduh, lalu periksa baris terakhir berkasnya (ganti nama berkasnya):
+1. **Backup database** lewat menu System → Backup Database ("Semua Data"), ±30 menit sebelum aplikasi ditutup. Di versi lama ini bisa 7 menit, dan tulisan "Sedang memproses" hilang lebih dulu. Tunggu sampai browser selesai mengunduh, lalu periksa baris terakhir berkasnya (ganti nama berkasnya):
 
    ```powershell
    Get-Content "$HOME\Downloads\backup_2026_xx_xx_xxxxxx.sql" -Tail 2
@@ -64,15 +76,23 @@ Waktu terbaik: **Minggu sesudah pukul 05:00**. Di data November–Desember tidak
    - `git status --short` harus kosong, atau hanya berisi baris berawalan `??`. Kalau ada baris berawalan `M`, **berhenti dan tanyakan dulu**: ada berkas yang pernah diubah langsung di server (misalnya `.htaccess`).
    - Catat hash dari `git log`. Hash itu dipakai kalau harus kembali.
 
-3. **Tutup aplikasi dan pasang.** Ganti `HASH` dengan commit tujuan:
+3. **Tutup aplikasi:**
 
    ```powershell
    cd C:\xampp\htdocs\ekanban2
-   C:\xampp\php\php.exe artisan down
+   C:\xampp\php\php.exe artisan down --refresh=15 --secret=cekdeploy
+   ```
+
+   Tunggu 1 menit supaya permintaan yang masih berjalan selesai.
+
+4. **Pasang versi baru.** Ganti `HASH` dengan commit tujuan:
+
+   ```powershell
+   cd C:\xampp\htdocs\ekanban2
    git merge --ff-only HASH
    ```
 
-   Hasilnya harus berupa daftar berkas yang berubah. Kalau muncul `fatal` atau `error`, **jangan jalankan `artisan up`**: sebagian berkas bisa sudah terganti (misalnya karena satu berkas sedang dibuka antivirus atau editor). Tutup program yang membuka folder itu, jalankan perintah ini, lalu lanjut ke langkah 4:
+   Hasilnya harus berupa daftar berkas yang berubah. Kalau muncul `fatal` atau `error`, **jangan jalankan `artisan up`**: sebagian berkas bisa sudah terganti (misalnya karena satu berkas sedang dibuka antivirus atau editor). Tutup program yang membuka folder itu, jalankan perintah ini, lalu lanjut ke langkah 5:
 
    ```powershell
    cd C:\xampp\htdocs\ekanban2
@@ -81,16 +101,25 @@ Waktu terbaik: **Minggu sesudah pukul 05:00**. Di data November–Desember tidak
 
    Hasilnya harus `HEAD is now at` diikuti hash tujuan. Kalau masih `error`, lakukan **Kembali ke versi lama** di bawah.
 
-4. **Perbarui database dan buka aplikasi:**
+5. **Perbarui database.** Aplikasi masih ditutup:
 
    ```powershell
    cd C:\xampp\htdocs\ekanban2
-   C:\xampp\php\php.exe artisan migrate --force; if ($LASTEXITCODE -eq 0) { C:\xampp\php\php.exe artisan optimize:clear; C:\xampp\php\php.exe artisan up } else { "BERHENTI: migrate gagal, aplikasi masih ditutup" }
+   C:\xampp\php\php.exe artisan migrate --force; if ($LASTEXITCODE -eq 0) { C:\xampp\php\php.exe artisan optimize:clear } else { "BERHENTI: migrate gagal, jangan buka aplikasi" }
    ```
 
    - Ada 5 migration, selesai dalam beberapa detik (diuji di MariaDB 10.4.32 dengan data produksi 22 Des).
    - Kalau jendelanya tertutup atau muncul "BERHENTI", tempel blok yang sama sekali lagi. Migration melanjutkan dari langkah yang belum selesai.
    - Kalau tetap gagal, lakukan **Kembali ke versi lama** di bawah.
+
+6. **Uji dari satu PC printer selagi PC lain masih tertutup.** Buka `http://<alamat server>/ekanban2/public/cekdeploy` (alamat yang ditampilkan langkah 3 bisa kurang `public/`), lalu login. Footer harus menampilkan hash tujuan. Print satu kanban **circuit** dan satu **shikake** yang memang akan dicetak, dan pastikan QR-nya terbaca scanner. Kalau gagal, lakukan **Kembali ke versi lama** di bawah.
+
+7. **Buka aplikasi:**
+
+   ```powershell
+   cd C:\xampp\htdocs\ekanban2
+   C:\xampp\php\php.exe artisan up
+   ```
 
 `composer install` dan `MenuSeeder` **tidak** perlu dijalankan.
 
@@ -98,10 +127,10 @@ Opsional, bisa kapan saja: sertifikat QZ Tray supaya popup "Allow" tidak muncul 
 
 ### Cek sesudah deploy
 
-1. Footer menampilkan hash yang sama dengan `git log -1 --oneline`.
+1. Di PC lain, sesudah F5, footer menampilkan hash yang sama dengan `git log -1 --oneline`.
 2. Buka `http://<alamat server>/ekanban2/.env` di browser. Hasilnya harus **Not Found**. Kalau isinya tampil, `.htaccess` di folder aplikasi belum berlaku.
 3. `cd C:\xampp\htdocs\ekanban2; C:\xampp\php\php.exe artisan migrate:status` menunjukkan `2026_12_20_000001`–`000003` dan `2026_12_23_000001`–`000002` berstatus **Ran**.
-4. Print satu kanban **circuit** dan satu kanban **shikake**, lalu pastikan QR terbaca scanner.
+4. Dengan akun admin, menu System → **Listing Sync** dan **Backup Database** bisa dibuka. Hak aksesnya sekarang diperiksa di server.
 5. Menu Schedule → **Verification** tetap ada, dan **Generate Kanban** muncul (juga untuk Operator dan Leader FA, tetapi tombol generate hanya untuk Super Admin dan Admin). **Semua conveyor tetap memakai Schedule Verification** sampai dipindah dengan `kanban:generate-mode`. Menu Verification baru hilang sendiri bila semua conveyor aktif sudah dipindah.
 6. Halaman System → Backup Database menampilkan kartu **Arsip Data** berstatus "Belum aktif".
 7. Folder QR tidak lagi bertambah puluhan ribu berkas per hari. Bandingkan hasil perintah ini hari ini dan besok:
@@ -110,12 +139,43 @@ Opsional, bisa kapan saja: sertifikat QZ Tray supaya popup "Allow" tidak muncul 
    [System.IO.Directory]::GetFiles("C:\xampp\htdocs\ekanban2\storage\app\public\cache\circuit").Count
    ```
 
+### Pemantauan sesudah deploy
+
+1. **Cek saldo** tepat sesudah aplikasi dibuka, dan sekali lagi di akhir pemantauan. Perintah ini hanya membaca:
+
+   ```powershell
+   cd C:\xampp\htdocs\ekanban2
+   C:\xampp\php\php.exe artisan kanban:check-balance --limit=1
+   ```
+
+   Catat angka **Menyimpang** dan **Stok semu** untuk CIRCUIT dan SHIKAKE. Di akhir pemantauan keduanya tidak boleh bertambah. Di data 22 Des: circuit 1.643 dan 219 item, shikake 14 dan 1 item.
+
+2. **Print dan error** setiap jam. Isi `$sejak` dengan waktu aplikasi dibuka:
+
+   ```powershell
+   cd C:\xampp\htdocs\ekanban2
+   $sejak = "2026-12-23 09:00"
+   $log = Get-Content storage\logs\laravel.log -Tail 40000 | Where-Object { $_.Length -gt 20 -and $_.StartsWith("[20") -and $_.Substring(1,16) -ge $sejak }
+   "Print tersimpan: " + @($log | Select-String "markPrinted").Count + " kali"
+   "Error: " + @($log | Select-String "\.(ERROR|CRITICAL|EMERGENCY):").Count
+   $log | Select-String "\.(ERROR|CRITICAL|EMERGENCY):" | Select-Object -Last 10 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(170, $_.Line.Length)) }
+   ```
+
+   "Print tersimpan" harus terus bertambah. Di hari kerja biasa ±150–200 kali per jam antara 09:00 dan 14:00. Error yang sama dan berulang dikirim ke developer.
+
+3. **Puncak berikutnya.** Print dan verifikasi paling ramai pukul 07:00–09:00 dan 19:00–21:00. Kalau deploy siang hari, siapkan orang yang bisa dihubungi pada puncak pertama sesudahnya.
+
+4. **Kembali ke versi lama** bila print atau verify gagal berulang di beberapa PC sesudah F5 dan penyebabnya tidak ketemu dalam 15 menit, atau angka cek saldo bertambah.
+
+Selama masa pantau jangan mengganti nama atau status conveyor. Versi lama tidak mengenal perubahan itu.
+
 ### Kembali ke versi lama
 
 **Database tidak perlu dan tidak boleh dikembalikan.** Kode `f3c6aad` berjalan normal dengan tabel baru, juga bila migration baru jalan sebagian (diuji). Cukup kembalikan kodenya (HASH = commit tujuan yang tadi dipasang):
 
 ```powershell
 cd C:\xampp\htdocs\ekanban2
+C:\xampp\php\php.exe artisan down --refresh=15
 git reset --hard HASH
 git reset --hard f3c6aad
 C:\xampp\php\php.exe artisan optimize:clear
@@ -124,6 +184,9 @@ C:\xampp\php\php.exe artisan up
 
 - Baris `git reset --hard HASH` membersihkan berkas baru yang terlanjur terpasang sebagian. Jangan dilewati.
 - `f3c6aad` adalah versi yang terpasang per 22 Des. Kalau hash yang dicatat di langkah 2 berbeda, pakai hash itu.
+- Sesudah itu semua PC tekan **F5**. Halaman versi baru yang belum di-refresh menolak print ("HTTP 405"), tanpa menyimpan apa pun.
+- Aturan versi lama berlaku lagi: **unverify dan Reset Penuh menghapus kanban yang sudah tercetak tanpa memperingatkan.** Jangan pakai keduanya untuk shift yang sudah dicetak.
+- Menu Generate Kanban tetap tampil, tetapi halamannya tidak ada (404). Nonaktifkan lewat System → Menus.
 - **Jangan** jalankan `migrate:rollback`. Dengan `--step`, perintah itu bisa membatalkan migration lama yang dipakai produksi (aturan cut off per area, area family, kolom master circuit) dan print berhenti.
 - Kalau arsip sudah pernah dijalankan, atau sudah ada conveyor yang memakai Generate Kanban per CO, jangan kembali ke versi lama tanpa bertanya. Versi lama tidak mengenal batas arsip dan saldo pindahan.
 
@@ -161,7 +224,7 @@ C:\xampp\php\php.exe artisan up
 2. **Periksa error acak yang disebabkan `.env`.** Bandingkan jumlahnya sebelum dan sesudah deploy; sesudahnya tidak boleh bertambah:
 
    ```powershell
-   (Select-String -Path C:\xampp\htdocs\ekanban2\storage\logs\laravel.log -Pattern "Unknown database").Count
+   (Select-String -Path C:\xampp\htdocs\ekanban2\storage\logs\laravel.log -Pattern "Unknown database|No application encryption key").Count
    ```
 
 3. **Aplikasi lain di server yang sama** (kanban v1, drawing) punya dua celah yang sama: `.env` bisa diunduh lewat browser, dan isinya bisa tertukar antar aplikasi. Kodenya tidak ada di repo ini, jadi perlu diperiksa terpisah.
@@ -297,7 +360,7 @@ Qty dan saldo:
 - **Kanban dari Master Shikake yang sudah dihapus tetap bisa dicetak,** dicetak ulang, dan tampil di history, sama seperti circuit.
 - Lot kosong di master menghentikan generate dengan pesan jelas; dulu dianggap lot 1. Import dan form menolaknya.
 - Daftar verifikasi menampilkan qty yang belum terjadwal pada hari yang semua shiftnya sudah diverifikasi.
-- `kanban:check-balance --fix` melewati item yang titik awalnya diragukan (dulu ikut diubah, padahal saldonya benar), dan punya pilihan `--lebih`. `--conveyor` menerima nama atau id. Selisih terbesar tampil lebih dulu, dengan CCT dan mesinnya.
+- `kanban:check-balance --fix` melewati item yang titik awalnya diragukan (dulu ikut diubah, padahal saldonya benar), dan punya pilihan `--lebih`. `--conveyor` menerima nama atau id. Selisih terbesar tampil lebih dulu, dengan CCT dan mesinnya. Pencarian barcode gandanya memakai index, sehingga pemeriksaan semua conveyor turun dari 75 detik menjadi 11 detik (MariaDB 10.4).
 - Import STO (Addition dan Defect) memperingatkan bila minimal separuh isi file, atau 20 baris pertamanya, sudah disimpan 7 hari terakhir dan balance-nya belum di-reset (`App\Support\StoBerulang`). Baris yang belum tersimpan bisa di-import tersendiri. Contoh: AB8-EXT 18-12-2026, file yang sama masuk dua kali, +2.825 pcs.
 - Balance minus tampil apa adanya di daftar Add dan Defect; dulu ditulis 0.
 - Samakan Saldo mengunci conveyor selama berjalan. Pembatalannya ditolak bila sesudahnya sudah ada verifikasi, addition, atau defect: mengembalikan saldo lama akan membuang mutasi itu dan memakai ulang nomor urut.
