@@ -4,17 +4,19 @@ namespace App\Imports;
 
 use App\Models\MasterCircuit;
 use App\Models\MasterConveyor;
-use App\Models\MasterAssy;
-use App\Models\MasterCircuitAssy;
 use App\Config\CircuitTemplateConfig;
 use App\Enums\CircuitType;
 use App\Helpers\ImportHelper;
+use App\Imports\Concerns\SamakanAssy;
+use Illuminate\Database\ConcurrencyErrorDetector;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 class MasterCircuitImport
 {
+    use SamakanAssy;
+
     protected $conveyorId;
     protected $errors = [];
     protected $successCount = 0;
@@ -83,8 +85,9 @@ class MasterCircuitImport
                 }
             }
 
-            DB::beginTransaction();
-
+            // Seluruh file dibaca dan diperiksa lebih dulu. Itu bagian yang lama, dan conveyornya belum
+            // perlu dikunci.
+            $siap = [];
             for ($row = $startRow; $row <= $highestRow; $row++) {
                 try {
                     $rowData = $worksheet->rangeToArray("A{$row}:{$highestColumn}{$row}", null, true, false)[0];
@@ -97,7 +100,18 @@ class MasterCircuitImport
                     $data = $this->mapRowToData($rowData, $conveyor);
                     $data['type'] = $this->resolveEjType($data, $row);
                     $this->validateTypeData($data, $row);
+                    $siap[$row] = [$data, $rowData];
+                } catch (\Exception $e) {
+                    $this->catatGagal($row, $e);
+                }
+            }
 
+            DB::beginTransaction();
+            // Urutan kunci yang sama dengan verifikasi, addition, dan defect: conveyor dulu.
+            MasterConveyor::withoutGlobalScope('restrictedByArea')->whereKey($this->conveyorId)->lockForUpdate()->first(['id']);
+
+            foreach ($siap as $row => [$data, $rowData]) {
+                try {
                     // Update or create circuit based on conveyor_id + cct_code + to_store.
                     // Within one conveyor the same cct_code may appear several times as
                     // long as to_store differs, so to_store is part of the unique key.
@@ -121,9 +135,7 @@ class MasterCircuitImport
                         $circuit = MasterCircuit::create($data);
                     }
                     
-                    // Sync assy relationships (remove old, add new)
-                    $circuit->assemblies()->detach();
-                    $this->processAssyRelationships($circuit, $rowData, $assyColumns);
+                    $this->samakanAssy($circuit->assemblies(), $rowData, $assyColumns);
 
                     if ($circuit->type === CircuitType::CUTTING_JAM->value) {
                         $this->jamRows[$circuit->id] = [
@@ -134,16 +146,12 @@ class MasterCircuitImport
 
                     $this->successCount++;
                 } catch (\Exception $e) {
-                    $this->failedCount++;
-                    $errorMessage = "Row {$row}: " . $e->getMessage();
-                    if ($e->getPrevious()) {
-                        $errorMessage .= " | " . $e->getPrevious()->getMessage();
+                    // Deadlock menggugurkan SELURUH transaksi. Melanjutkan ke baris berikutnya akan
+                    // menyimpan sebagian file saja, tanpa baris-baris sebelumnya.
+                    if ((new ConcurrencyErrorDetector())->causedByConcurrencyError($e)) {
+                        throw new \RuntimeException('Import dibatalkan karena data conveyor ini sedang dipakai proses lain. Tidak ada yang tersimpan; ulangi import.', 0, $e);
                     }
-                    $this->errors[] = $errorMessage;
-                    \Log::error("Circuit Import Error on Row {$row}", [
-                        'error' => $e->getMessage(),
-                        'trace' => $e->getTraceAsString()
-                    ]);
+                    $this->catatGagal($row, $e);
                 }
             }
 
@@ -157,19 +165,30 @@ class MasterCircuitImport
             }
 
             DB::commit();
+            ksort($this->errors);
 
             return [
                 'success' => true,
                 'total_rows' => $this->totalRows,
                 'success_count' => $this->successCount,
                 'failed_count' => $this->failedCount,
-                'errors' => $this->errors,
+                'errors' => array_values($this->errors),
                 'warnings' => $this->warnings,
             ];
         } catch (\Exception $e) {
             DB::rollBack();
             throw $e;
         }
+    }
+
+    private function catatGagal(int $row, \Exception $e): void
+    {
+        $this->failedCount++;
+        $this->errors[$row] = "Row {$row}: " . $e->getMessage() . ($e->getPrevious() ? ' | ' . $e->getPrevious()->getMessage() : '');
+        \Log::error("Circuit Import Error on Row {$row}", [
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString()
+        ]);
     }
 
     /**
@@ -404,28 +423,6 @@ class MasterCircuitImport
         return $letter;
     }
 
-    protected function processAssyRelationships($circuit, $rowData, $assyColumns)
-    {
-        foreach ($assyColumns as $colIndex => $assyName) {
-            $value = ImportHelper::cleanValue($rowData[$colIndex] ?? null);
-            
-            // Only process if value is "1"
-            if ($value === '1' || $value === 1) {
-                // Find or create MasterAssy
-                $masterAssy = MasterAssy::firstOrCreate(
-                    ['assy' => $assyName],
-                    ['assy' => $assyName]
-                );
-                
-                // Create MasterCircuitAssy relationship if not exists
-                MasterCircuitAssy::firstOrCreate([
-                    'master_circuit_id' => $circuit->id,
-                    'master_assy_id' => $masterAssy->id,
-                ]);
-            }
-        }
-    }
-
     protected function mapRowToData($rowData, $conveyor)
     {
         // Column A (index 0) - Type: salah satu CircuitType::values() (label tampilan seperti
@@ -453,7 +450,7 @@ class MasterCircuitImport
             'conveyor' => ImportHelper::cleanValue($rowData[2] ?? null),        // Column C - Conveyor
             'cct_no' => ImportHelper::cleanValue($rowData[3] ?? null),          // Column D - CCT No.
             'family' => ImportHelper::cleanValue($rowData[4] ?? null),          // Column E - Family
-            'qty' => ImportHelper::cleanNumeric($rowData[5] ?? null),           // Column F - Qty.
+            'qty' => ImportHelper::lot($rowData[5] ?? null),                    // Column F - Qty.
             'machine' => ImportHelper::cleanValue($rowData[6] ?? null),         // Column G - Machine
             'machine_twist' => ImportHelper::cleanValue($rowData[7] ?? null),   // Column H - Machine Twist
             'sequence' => ImportHelper::cleanValue($rowData[8] ?? null),        // Column I - Sequence

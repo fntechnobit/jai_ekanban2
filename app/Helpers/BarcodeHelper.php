@@ -65,43 +65,48 @@ class BarcodeHelper
             $hash = md5($text);
             $filename = "qr_{$hash}.png";
             $cachePath = "cache/{$subfolder}/{$filename}";
-            $fullPath = storage_path("app/public/{$cachePath}");
-            
-            // Cache dipakai hanya bila file-nya PNG utuh. File 0 byte / terpotong (disk penuh,
-            // proses terhenti saat menulis) dulu dianggap valid selamanya, sehingga QR itu
-            // tidak pernah tampil lagi sampai file dihapus manual.
-            if (self::isValidPng($fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
 
-            // Generate new QR code
-            $qrCodeDataUri = self::renderQrDataUri((string) $text);
-            
-            // Extract and save
-            $qrCodeData = explode(',', $qrCodeDataUri)[1];
-            $qrCodeBinary = base64_decode($qrCodeData);
-            
-            // Ensure directory exists
-            $dir = dirname($fullPath);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
-            }
-            
-            // Tulis ke file sementara lalu rename, supaya request lain tidak pernah membaca
-            // PNG yang baru setengah tertulis. Kalau cache gagal ditulis, QR tetap dikirim
-            // sebagai data URI - tiket tidak boleh tercetak tanpa QR.
-            $tmpPath = $fullPath . '.' . uniqid('', true) . '.tmp';
-            if (@file_put_contents($tmpPath, $qrCodeBinary) === strlen($qrCodeBinary) && @rename($tmpPath, $fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
-            @unlink($tmpPath);
-            Log::warning('QR cache tidak bisa ditulis, memakai data URI: ' . $cachePath);
-
-            return $qrCodeDataUri;
+            return self::urlCache($cachePath)
+                ?? self::simpanCache($cachePath, base64_decode(explode(',', self::renderQrDataUri((string) $text))[1]));
         } catch (\Throwable $e) {
             Log::error('QR generation failed: ' . $e->getMessage() . ' | data: ' . $text);
             return null;
         }
+    }
+
+    /**
+     * URL gambar di cache, atau null bila belum ada atau rusak. File 0 byte / terpotong (disk penuh,
+     * proses terhenti saat menulis) dulu dianggap valid selamanya, sehingga gambar itu tidak pernah
+     * tampil lagi sampai file dihapus manual.
+     */
+    private static function urlCache(string $cachePath): ?string
+    {
+        return self::isValidPng(storage_path("app/public/{$cachePath}")) ? asset("storage/{$cachePath}") : null;
+    }
+
+    /**
+     * Simpan PNG ke cache dan kembalikan URL-nya.
+     *
+     * Ditulis ke file sementara lalu di-rename, supaya request lain tidak pernah membaca PNG yang baru
+     * setengah tertulis. Kalau cache gagal ditulis, gambarnya dikirim sebagai data URI: tiket tidak
+     * boleh tercetak tanpa QR atau barcode.
+     */
+    private static function simpanCache(string $cachePath, string $png): string
+    {
+        $fullPath = storage_path("app/public/{$cachePath}");
+        $dir = dirname($fullPath);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+
+        $tmpPath = $fullPath . '.' . uniqid('', true) . '.tmp';
+        if (@file_put_contents($tmpPath, $png) === strlen($png) && @rename($tmpPath, $fullPath)) {
+            return asset("storage/{$cachePath}");
+        }
+        @unlink($tmpPath);
+        Log::warning('Cache QR/barcode tidak bisa ditulis, memakai data URI: ' . $cachePath);
+
+        return 'data:image/png;base64,' . base64_encode($png);
     }
 
     /** True bila file ada, diawali signature PNG dan diakhiri chunk IEND (tidak terpotong). */
@@ -146,25 +151,9 @@ class BarcodeHelper
             $hash = md5($data . $barcodeType . $widthFactor . $height);
             $filename = "barcode_{$hash}.png";
             $cachePath = "cache/{$subfolder}/{$filename}";
-            $fullPath = storage_path("app/public/{$cachePath}");
-            
-            // Check if cached version exists
-            if (file_exists($fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
 
-            // Generate new barcode
-            $barcode = $generator->getBarcode($data, $barcodeType, $widthFactor, $height);
-            
-            // Ensure directory exists
-            $dir = dirname($fullPath);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
-            }
-            
-            Storage::disk('public')->put($cachePath, $barcode);
-            
-            return asset("storage/{$cachePath}");
+            return self::urlCache($cachePath)
+                ?? self::simpanCache($cachePath, $generator->getBarcode($data, $barcodeType, $widthFactor, $height));
         } catch (\Exception $e) {
             Log::error('Barcode generation failed: ' . $e->getMessage());
             return null;
@@ -247,10 +236,9 @@ class BarcodeHelper
         try {
             $hash = md5('C39|' . $clean . '|' . $narrow . '|' . $wide . '|' . $height);
             $cachePath = "cache/{$subfolder}/barcode39_{$hash}.png";
-            $fullPath = storage_path("app/public/{$cachePath}");
 
-            if (file_exists($fullPath)) {
-                return asset("storage/{$cachePath}");
+            if ($url = self::urlCache($cachePath)) {
+                return $url;
             }
 
             $bars = (new TypeCode39())->getBarcode($clean)->getBars();
@@ -282,9 +270,7 @@ class BarcodeHelper
             $png = ob_get_clean();
             imagedestroy($img);
 
-            Storage::disk('public')->put($cachePath, $png);
-
-            return asset("storage/{$cachePath}");
+            return self::simpanCache($cachePath, $png);
         } catch (\Exception $e) {
             Log::error('Code39 generation failed: ' . $e->getMessage());
             return null;

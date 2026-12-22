@@ -4,16 +4,18 @@ namespace App\Imports;
 
 use App\Models\MasterShikake;
 use App\Models\MasterConveyor;
-use App\Models\MasterAssy;
-use App\Models\MasterShikakeAssy;
 use App\Config\ShikakeTemplateConfig;
 use App\Helpers\ImportHelper;
+use App\Imports\Concerns\SamakanAssy;
+use Illuminate\Database\ConcurrencyErrorDetector;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 abstract class BaseShikakeImport
 {
+    use SamakanAssy;
+
     protected $conveyorId;
     protected $process;
     protected $errors = [];
@@ -238,11 +240,14 @@ abstract class BaseShikakeImport
             }
 
             DB::beginTransaction();
+            // Urutan kunci yang sama dengan verifikasi, addition, dan defect: conveyor dulu.
+            MasterConveyor::withoutGlobalScope('restrictedByArea')->whereKey($this->conveyorId)->lockForUpdate()->first(['id']);
 
             foreach ($rows as $row => $rowData) {
                 try {
                     // Map and update or create MasterShikake
                     $shikakeData = $this->mapShikakeData($rowData, $conveyor);
+                    $shikakeData['qty'] = ImportHelper::lot($this->getValueByHeader($rowData, 'QTY'));
                     $family = $shikakeData['family'] ?? null;
                     $machine = $shikakeData['machine'] ?? null;
                     $sequence = $shikakeData['sequence'] ?? null;
@@ -269,12 +274,15 @@ abstract class BaseShikakeImport
                     $processData = $this->mapProcessData($rowData, $shikake->id);
                     $this->updateOrCreateProcessRecord($shikake->id, $processData);
                     
-                    // Sync assy relationships (remove old, add new)
-                    $shikake->assemblies()->detach();
-                    $this->processAssyRelationships($shikake, $rowData, $assyColumns);
+                    $this->samakanAssy($shikake->assemblies(), $rowData, $assyColumns);
                     
                     $this->successCount++;
                 } catch (\Exception $e) {
+                    // Deadlock menggugurkan SELURUH transaksi. Melanjutkan ke baris berikutnya akan
+                    // menyimpan sebagian file saja, tanpa baris-baris sebelumnya.
+                    if ((new ConcurrencyErrorDetector())->causedByConcurrencyError($e)) {
+                        throw new \RuntimeException('Import dibatalkan karena data conveyor ini sedang dipakai proses lain. Tidak ada yang tersimpan; ulangi import.', 0, $e);
+                    }
                     $this->failedCount++;
                     $this->errors[] = "Row {$row}: " . $e->getMessage();
                 }
@@ -359,28 +367,6 @@ abstract class BaseShikakeImport
             'released_note' => ImportHelper::cleanValue($this->getValueByHeader($rowData, 'Released Note')),
             'created_by' => Auth::id(),
         ];
-    }
-
-    protected function processAssyRelationships($shikake, $rowData, $assyColumns)
-    {
-        foreach ($assyColumns as $colIndex => $assyName) {
-            $value = ImportHelper::cleanValue($rowData[$colIndex] ?? null);
-            
-            // Only process if value is "1"
-            if ($value === '1' || $value === 1) {
-                // Find or create MasterAssy
-                $masterAssy = MasterAssy::firstOrCreate(
-                    ['assy' => $assyName],
-                    ['assy' => $assyName]
-                );
-                
-                // Create MasterShikakeAssy relationship if not exists
-                MasterShikakeAssy::firstOrCreate([
-                    'master_shikake_id' => $shikake->id,
-                    'master_assy_id' => $masterAssy->id,
-                ]);
-            }
-        }
     }
 
     public function getErrors()
