@@ -26,10 +26,12 @@ class KanbanGenerationLog extends Model
 
     protected $fillable = [
         'conveyor_id',
+        'generation_id',
         'item_type',
         'master_id',
         'schedule_date',
         'shift',
+        'cutoff',
         'kanban_count',
         'lot',
         'produced',
@@ -42,6 +44,8 @@ class KanbanGenerationLog extends Model
     protected $casts = [
         'schedule_date' => 'date',
         'shift'         => 'integer',
+        'generation_id' => 'integer',
+        'cutoff'        => 'integer',
         'kanban_count'  => 'integer',
         'lot'           => 'integer',
         'produced'      => 'integer',
@@ -56,6 +60,9 @@ class KanbanGenerationLog extends Model
 
     /**
      * Record (or overwrite) the generation entry for a schedule group + item.
+     *
+     * Hanya untuk verifikasi lama (satu baris per shift). Baris dari Generate
+     * Kanban per CO punya generation_id dan dicatat lewat recordGeneration().
      */
     public static function record(
         int $conveyorId,
@@ -78,6 +85,7 @@ class KanbanGenerationLog extends Model
                 'master_id'     => $masterId,
                 'schedule_date' => $scheduleDate,
                 'shift'         => $shift,
+                'generation_id' => null,
             ],
             [
                 'kanban_count' => $kanbanCount,
@@ -89,5 +97,37 @@ class KanbanGenerationLog extends Model
                 'sisa_after'   => $sisaAfter,
             ]
         );
+    }
+
+    /**
+     * Catat satu item dari satu Generate Kanban per CO. Satu shift bisa punya beberapa
+     * baris untuk item yang sama (satu per generate); urutannya mengikuti id.
+     */
+    public static function recordGeneration(
+        KanbanGeneration $generation,
+        string $itemType,
+        int $masterId,
+        int $kanbanCount,
+        int $lot,
+        int $kebutuhan,
+        int $sisaBefore,
+        int $sisaAfter
+    ): self {
+        return static::create([
+            'conveyor_id'   => $generation->conveyor_id,
+            'generation_id' => $generation->id,
+            'item_type'     => $itemType,
+            'master_id'     => $masterId,
+            'schedule_date' => $generation->schedule_date->format('Y-m-d'),
+            'shift'         => $generation->shift,
+            'cutoff'        => $generation->cutoff,
+            'kanban_count'  => $kanbanCount,
+            'lot'           => $lot,
+            'produced'      => $kanbanCount * $lot,
+            'kebutuhan'     => $kebutuhan,
+            'delta'         => $sisaAfter - $sisaBefore,
+            'sisa_before'   => $sisaBefore,
+            'sisa_after'    => $sisaAfter,
+        ]);
     }
 }

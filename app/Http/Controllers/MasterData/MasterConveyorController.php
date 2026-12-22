@@ -21,7 +21,7 @@ class MasterConveyorController extends Controller
 
         $this->middleware('check.menu:master_conveyor,can_read')->only(['index', 'datatable', 'show', 'syncPreview']);
         // Menulis kapasitas = mengubah master, jadi ikut izin update.
-        $this->middleware('check.menu:master_conveyor,can_update')->only(['syncApply']);
+        $this->middleware('check.menu:master_conveyor,can_update')->only(['syncApply', 'syncAdd']);
         $this->middleware('check.menu:master_conveyor,can_update')->only(['edit', 'update']);
         $this->middleware('check.menu:master_conveyor,can_delete')->only(['destroy']);
     }
@@ -67,14 +67,29 @@ class MasterConveyorController extends Controller
     }
 
     /**
-     * Conveyor tidak dapat dibuat manual — daftarnya milik SIREP.
-     * Route-nya dipertahankan agar permintaan lama menerima penjelasan, bukan 404.
+     * Tambahkan satu conveyor yang ada di SIREP tetapi belum di master. Sinkronisasi
+     * tidak lagi menambahkannya sendiri; user memilihnya dari daftar pratinjau.
+     */
+    public function syncAdd(Request $request, SirepConveyorSyncService $syncer)
+    {
+        $data = $request->validate(['sirep_id' => ['required', 'integer', 'min:1']]);
+        $result = $syncer->add((int) $data['sirep_id']);
+
+        return $result['success']
+            ? ResponseHelper::success($result['conveyor'] ?? null, $result['message'])
+            : ResponseHelper::error($result['message'], 422);
+    }
+
+    /**
+     * Conveyor tidak dibuat dari form kosong: setiap conveyor harus punya padanan di
+     * SIREP supaya listingnya bisa diambil. Route-nya dipertahankan agar permintaan
+     * lama menerima penjelasan, bukan 404.
      */
     public function store()
     {
         return ResponseHelper::error(
-            'Conveyor tidak dapat ditambahkan manual. Daftar conveyor berasal dari API SIREP — '
-            . 'gunakan tombol "Sync Conveyor SIREP" untuk menariknya.',
+            'Conveyor ditambahkan dari daftar SIREP: tekan "Sync Conveyor SIREP", lalu '
+            . '"Tambahkan" pada conveyor yang baru. Namanya bisa diganti sesudahnya lewat Edit.',
             422
         );
     }
@@ -124,15 +139,13 @@ class MasterConveyorController extends Controller
     }
 
     /**
-     * Penghapusan manual ditutup: conveyor yang tidak ada lagi di SIREP
-     * dinonaktifkan otomatis saat sinkronisasi, bukan dihapus, supaya jadwal
-     * dan kanban lamanya tetap dapat ditelusuri.
+     * Penghapusan ditutup supaya jadwal dan kanban lamanya tetap dapat ditelusuri.
+     * Conveyor yang sudah tidak dipakai dinonaktifkan dari form Edit.
      */
     public function destroy($id)
     {
         return ResponseHelper::error(
-            'Conveyor tidak dapat dihapus. Conveyor yang sudah tidak ada di SIREP akan '
-            . 'dinonaktifkan sendiri saat sinkronisasi.',
+            'Conveyor tidak dapat dihapus. Nonaktifkan dari form Edit bila sudah tidak dipakai.',
             422
         );
     }

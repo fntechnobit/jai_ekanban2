@@ -23,6 +23,11 @@ class MasterConveyor extends Model
      * `shift_start` juga lokal: SIREP tidak mengirimnya.
      */
     protected $fillable = [
+        // Nama dan status aktif diatur di e-Kanban (form Edit). Kapasitas tidak
+        // fillable: hanya Sync Conveyor SIREP yang menulisnya.
+        'conveyor',
+        'is_active',
+        'deactivated_at',
         'master_area_id',
         'sirep_conveyor_code',
         'pallet_qty',
@@ -32,7 +37,15 @@ class MasterConveyor extends Model
         'deleted_by',
     ];
 
+    /**
+     * Cara kanban conveyor ini dibuat. `generate_mode` sengaja tidak fillable: pindah
+     * mode hanya lewat GenerateKanbanService::switchMode, di dalam kunci conveyor.
+     */
+    public const MODE_VERIFIKASI = 'verifikasi';
+    public const MODE_PER_CO     = 'per_co';
+
     protected $casts = [
+        'generate_mode_since' => 'datetime',
         'capacity_synced_at' => 'datetime',
         'deactivated_at'     => 'datetime',
         'is_active'          => 'boolean',
@@ -40,7 +53,7 @@ class MasterConveyor extends Model
     ];
 
     /**
-     * Conveyor yang masih ada di SIREP. Hanya conveyor inilah yang boleh
+     * Conveyor yang aktif di e-Kanban. Hanya conveyor inilah yang boleh
      * dijadwalkan, diverifikasi, dan dicetak kanbannya.
      */
     public function scopeActive($query)
@@ -58,6 +71,12 @@ class MasterConveyor extends Model
     public function hasSyncedCapacity(): bool
     {
         return (int) ($this->capacity ?? 0) > 0;
+    }
+
+    /** Kanban conveyor ini dibuat lewat Generate Kanban per CO, bukan Schedule Verification. */
+    public function isPerCo(): bool
+    {
+        return ($this->generate_mode ?? self::MODE_VERIFIKASI) === self::MODE_PER_CO;
     }
 
     /** Nama yang dipakai mencocokkan conveyor ini dengan `name` dari API SIREP. */

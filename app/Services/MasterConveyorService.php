@@ -142,6 +142,36 @@ class MasterConveyorService
         DB::beginTransaction();
         try {
             $data['updated_by'] = Auth::id();
+
+            $namaLama = trim((string) $conveyor->conveyor);
+            $namaBaru = trim((string) ($data['conveyor'] ?? $namaLama));
+
+            if ($namaBaru !== $namaLama) {
+                // Nama lama adalah nama yang dikenal SIREP selama nama SIREP belum
+                // tercatat. Simpan dulu supaya listing tetap bisa diambil.
+                $namaSirep = array_key_exists('sirep_conveyor_code', $data)
+                    ? trim((string) $data['sirep_conveyor_code'])
+                    : trim((string) $conveyor->sirep_conveyor_code);
+
+                if ($namaSirep === '') {
+                    $data['sirep_conveyor_code'] = $namaLama;
+                }
+
+                // Listing disimpan dengan nama lokal; ikut diganti supaya jadwal,
+                // verifikasi, dan listing manual tetap menemukan conveyor ini.
+                DB::table('listing_stage')
+                    ->whereRaw('TRIM(conveyor) = ?', [$namaLama])
+                    ->update(['conveyor' => $namaBaru]);
+            }
+
+            if (array_key_exists('is_active', $data)) {
+                $aktif = (bool) $data['is_active'];
+
+                if ($aktif !== (bool) $conveyor->is_active) {
+                    $data['deactivated_at'] = $aktif ? null : now();
+                }
+            }
+
             $conveyor->update($data);
 
             // Sync families

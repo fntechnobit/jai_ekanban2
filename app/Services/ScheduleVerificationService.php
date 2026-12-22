@@ -715,6 +715,10 @@ class ScheduleVerificationService
      */
     public function saveVerification($conveyorId, $date, $shift, $schedules = [], $newItems = [])
     {
+        if ($alasan = $this->perCoBlockedReason($conveyorId, $date, $shift)) {
+            return ['success' => false, 'message' => $alasan];
+        }
+
         try {
             DB::beginTransaction();
 
@@ -851,6 +855,37 @@ class ScheduleVerificationService
     }
 
     /**
+     * Alasan Schedule Verification tidak boleh menyentuh shift ini, atau null bila boleh.
+     *
+     * Conveyor generate per CO hanya diatur dari halaman Generate Kanban. Shift yang
+     * berisi hasil generate per CO (mis. conveyor sudah dikembalikan ke verifikasi) juga
+     * ditolak: verifikasi menghapus dan menyusun ulang seluruh shift, sehingga kanban
+     * generate per CO ikut terhapus tanpa saldonya dibalik.
+     */
+    public function perCoBlockedReason($conveyorId, $date, $shift): ?string
+    {
+        $conveyor = MasterConveyor::withoutGlobalScope('restrictedByArea')->find($conveyorId);
+
+        if ($conveyor && $conveyor->isPerCo()) {
+            return "{$conveyor->conveyor} memakai Generate Kanban per CO. Kanbannya dibuat dan dibatalkan "
+                . 'dari halaman Generate Kanban, bukan dari Schedule Verification.';
+        }
+
+        $adaGenerate = AssySchedule::where('conveyor_id', $conveyorId)
+            ->whereDate('schedule', Carbon::parse($date)->format('Y-m-d'))
+            ->where('shift', (int) $shift)
+            ->whereNotNull('generation_id')
+            ->exists();
+
+        if ($adaGenerate) {
+            return 'Shift ini berisi kanban dari Generate Kanban per CO, sehingga tidak bisa diverifikasi '
+                . 'atau di-unverify. Bila perlu, batalkan generate itu dari halaman Generate Kanban.';
+        }
+
+        return null;
+    }
+
+    /**
      * Kunci baris conveyor sampai transaksi berjalan selesai.
      *
      * Verify, unverify, dan tahap susun generate (AssySchedulerService) sama-sama menulis
@@ -920,6 +955,10 @@ class ScheduleVerificationService
      */
     public function verifySchedule($conveyorId, $date, $shift, $cutoffs = [], ?string $listingToken = null, bool $allowPastDate = false)
     {
+        if ($alasan = $this->perCoBlockedReason($conveyorId, $date, $shift)) {
+            return ['success' => false, 'message' => $alasan];
+        }
+
         if ($alasan = $this->verifyBlockedReason($date)) {
             if (!$allowPastDate) {
                 Log::warning('Verify ditolak: tanggal sudah lewat', [
@@ -988,6 +1027,13 @@ class ScheduleVerificationService
             // Generate (termasuk auto-sync saat Dashboard dibuka) dan unverify juga menulis
             // ulang shift hari ini. Tunggu mereka selesai sebelum membaca isi shift.
             $this->lockConveyorForScheduling($conveyorId);
+
+            // Diperiksa lagi di dalam kunci: mode conveyor bisa dipindah sesudah pemeriksaan pertama.
+            if ($alasan = $this->perCoBlockedReason($conveyorId, $date, $shift)) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => $alasan];
+            }
 
             // Listing berubah sejak layar dibuka — oleh generate, sinkron, atau Listing Manual
             // yang dijalankan orang lain. Isi layar disusun dari listing lama; menguncinya
@@ -1456,6 +1502,12 @@ class ScheduleVerificationService
             // Unverify menyusun ulang shift ini dengan DayScheduleBuilder — tidak boleh
             // berselang-seling dengan generate atau verify pada conveyor yang sama.
             $this->lockConveyorForScheduling($conveyorId);
+
+            if ($alasan = $this->perCoBlockedReason($conveyorId, $dateStr, $shift)) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => $alasan];
+            }
 
             // Kanban yang sudah tercetak akan terhapus beserta riwayat print-nya. Operator
             // ditolak; admin boleh melanjutkan secara sadar ($allowPrinted, dicek di

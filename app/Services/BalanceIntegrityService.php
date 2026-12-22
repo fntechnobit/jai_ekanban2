@@ -73,11 +73,11 @@ class BalanceIntegrityService
         $awal = "(SELECT l.conveyor_id, l.master_id, l.schedule_date AS tgl_awal, l.sisa_before AS saldo_awal,
                          l.updated_at AS dicatat_awal
                   FROM kanban_generation_log l
-                  JOIN (SELECT conveyor_id, master_id, MIN(CONCAT(schedule_date, '-', LPAD(shift,2,'0'))) AS k
+                  JOIN (SELECT conveyor_id, master_id, MIN(" . self::kunciUrut('') . ") AS k
                         FROM kanban_generation_log WHERE item_type = '{$type}'
                         GROUP BY conveyor_id, master_id) m
                     ON m.conveyor_id = l.conveyor_id AND m.master_id = l.master_id
-                   AND m.k = CONCAT(l.schedule_date, '-', LPAD(l.shift,2,'0'))
+                   AND m.k = " . self::kunciUrut('l.') . "
                   WHERE l.item_type = '{$type}')";
 
         $filter = $conveyorId ? ' AND b.conveyor_id = ' . (int) $conveyorId : '';
@@ -178,14 +178,16 @@ class BalanceIntegrityService
 
         $rows = DB::select("
             SELECT * FROM (
-                SELECT g.conveyor_id, mc.conveyor, g.master_id, g.schedule_date, g.shift,
-                       g.sisa_before, g.sisa_after,
-                       LAG(g.sisa_after)    OVER w AS after_sebelumnya,
-                       LAG(g.schedule_date) OVER w AS tgl_sebelumnya
-                FROM kanban_generation_log g
-                JOIN master_conveyor mc ON mc.id = g.conveyor_id
-                WHERE g.item_type = ? {$filter}
-                WINDOW w AS (PARTITION BY g.conveyor_id, g.master_id ORDER BY g.schedule_date, g.shift)
+                SELECT x.*,
+                       LAG(x.sisa_after)    OVER w AS after_sebelumnya,
+                       LAG(x.schedule_date) OVER w AS tgl_sebelumnya
+                FROM (SELECT g.conveyor_id, mc.conveyor, g.master_id, g.schedule_date, g.shift,
+                             g.cutoff, g.generation_id, g.sisa_before, g.sisa_after,
+                             " . self::kunciUrut('g.') . " AS urut
+                      FROM kanban_generation_log g
+                      JOIN master_conveyor mc ON mc.id = g.conveyor_id
+                      WHERE g.item_type = ? {$filter}) x
+                WINDOW w AS (PARTITION BY x.conveyor_id, x.master_id ORDER BY x.urut)
             ) t
             WHERE after_sebelumnya IS NOT NULL AND sisa_before <> after_sebelumnya
             ORDER BY schedule_date DESC, conveyor, master_id
@@ -193,6 +195,24 @@ class BalanceIntegrityService
         ", [$type]);
 
         return array_map(fn ($r) => (array) $r, $rows);
+    }
+
+    /**
+     * Urutan carry-over ledger satu item.
+     *
+     * Verifikasi lama: satu baris per shift, urut tanggal lalu shift. Generate per CO:
+     * beberapa baris per shift, urut id karena sisa lot berpindah menurut urutan klik
+     * generate, bukan urutan CO rakit (generate sebagian, batal, assy ditarik maju).
+     * Baris generate per CO selalu sesudah baris verifikasi conveyor yang sama.
+     */
+    private static function kunciUrut(string $p): string
+    {
+        // Dalam bentuk teks supaya bisa dipakai di MIN(). Di carryOverBreaks kunci ini
+        // dihitung di subquery dulu: MariaDB menolak ekspresi di ORDER BY window bila
+        // query itu juga memakai JOIN dan ORDER BY luar (error 1140).
+        return "IF({$p}generation_id IS NULL, "
+            . "CONCAT('0-', {$p}schedule_date, '-', LPAD({$p}shift, 2, '0'), '-', LPAD({$p}id, 12, '0')), "
+            . "CONCAT('1-', LPAD({$p}id, 12, '0')))";
     }
 
     /** Barcode kanban yang dipakai lebih dari satu kali — tanda nomor urut pernah di-reset. */

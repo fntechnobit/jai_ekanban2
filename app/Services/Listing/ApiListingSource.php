@@ -19,12 +19,16 @@ use Illuminate\Support\Facades\Log;
  *  2. API belum menyediakan paginasi maupun jumlah total. Rentang tanggal
  *     dipecah menjadi jendela beberapa hari agar ukuran tiap respons kecil dan
  *     risiko terpotong diam-diam berkurang.
+ *
+ * Nama conveyor: pemanggil dan hasil memakai nama lokal e-Kanban, sedangkan API
+ * dihubungi dengan nama SIREP-nya (lihat ConveyorNameMap).
  */
 class ApiListingSource implements ListingSourceInterface
 {
     public function __construct(
         private readonly SirepApiClient $client,
         private readonly SirepListingAdapter $adapter,
+        private readonly ConveyorNameMap $names,
     ) {
     }
 
@@ -42,15 +46,16 @@ class ApiListingSource implements ListingSourceInterface
     {
         return new self(
             $this->client->quick((int) config('sirep.freshness.timeout', 5)),
-            $this->adapter
+            $this->adapter,
+            $this->names
         );
     }
 
     public function fetch(string $startDate, string $endDate, array $conveyorCodes = []): ListingFetchResult
     {
-        $conveyors = $conveyorCodes ?: $this->activeConveyorCodes();
+        $locals = $conveyorCodes ?: $this->activeConveyorCodes();
 
-        if ($conveyors === []) {
+        if ($locals === []) {
             return new ListingFetchResult(
                 rows: [],
                 errors: ['Tidak ada conveyor aktif di master data — tidak ada yang dapat disinkronkan.'],
@@ -58,13 +63,20 @@ class ApiListingSource implements ListingSourceInterface
             );
         }
 
+        // API dihubungi dengan nama SIREP; hasil dikembalikan dengan nama lokal.
+        $toLocal   = $this->names->invert($this->names->toSirep($locals));
+        $conveyors = array_keys($toLocal);
+
         $requests = $this->buildRequests($conveyors, $startDate, $endDate);
         $result   = $this->client->fetchListingBatch($requests);
 
         // Conveyor yang salah satu jendela tanggalnya gagal TIDAK boleh direkonsiliasi:
         // datanya tidak lengkap, dan baris yang tidak muncul bukan berarti dibatalkan.
         $failedConveyors = $this->failedConveyors($result['errors'], $conveyors);
-        $okConveyors     = array_values(array_diff($conveyors, $failedConveyors));
+        $okConveyors     = array_values(array_map(
+            fn ($sirep) => $toLocal[$sirep],
+            array_diff($conveyors, $failedConveyors)
+        ));
 
         $rows = [];
 
@@ -73,6 +85,8 @@ class ApiListingSource implements ListingSourceInterface
                 continue;
             }
 
+            $local = $toLocal[$conveyor] ?? $conveyor;
+
             foreach ($apiRows as $apiRow) {
                 $attributes = $this->adapter->toStageAttributes($apiRow);
 
@@ -80,6 +94,8 @@ class ApiListingSource implements ListingSourceInterface
                     continue; // baris tanpa identitas assy tidak dapat dijadwalkan
                 }
 
+                // Disimpan dengan nama lokal, apa pun nama conveyor di baris API.
+                $attributes['conveyor'] = $local;
                 $rows[] = $attributes;
             }
         }
@@ -107,10 +123,8 @@ class ApiListingSource implements ListingSourceInterface
     }
 
     /**
-     * Daftar conveyor aktif dari master lokal.
-     *
-     * Nilai `sirep_conveyor_code` dipakai bila nama di SIREP berbeda dengan nama
-     * master; bila kolom tersebut belum ada, nama master dipakai apa adanya.
+     * Daftar conveyor aktif dari master lokal, dengan nama lokal. Nama SIREP-nya
+     * dicari di fetch() lewat ConveyorNameMap.
      *
      * @return array<int, string>
      */

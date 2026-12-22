@@ -117,6 +117,9 @@ class EkanbanCircuitService
             $data = $query->skip($start)->take($length)->get();
         }
 
+        // Tampilkan isi kanban sesuai salinan master saat generate.
+        app(KanbanSnapshotService::class)->overlayCircuits($data);
+
         // Tanggal + shift (di dalam filter) yang CO1/CO2-nya belum selesai diprint -
         // CO3 ke atas di tanggal/shift itu masih terkunci. Dihitung per tanggal +
         // shift, sama seperti guard server getCutoffOrderViolation().
@@ -199,7 +202,7 @@ class EkanbanCircuitService
         }
 
         // Fetch ALL kanban records matching the group criteria
-        return DB::table('assy_schedule_circuit')
+        $circuits = DB::table('assy_schedule_circuit')
             ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
             ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
             ->join('master_circuit', 'assy_schedule_circuit.master_circuit_id', '=', 'master_circuit.id')
@@ -315,7 +318,8 @@ class EkanbanCircuitService
                 'assy_schedule_circuit.release_date',
                 'assy_schedule_circuit.qty_listing',
                 'assy_schedule_circuit.qty_kanban',
-                'assy_schedule_circuit.cutoff as kanban_cutoff'
+                'assy_schedule_circuit.cutoff as kanban_cutoff',
+                'assy_schedule_circuit.snapshot_id',
             ])
             // Match the print-machine listing's default order (shift, cutoff, sequence,
             // tanggal, conveyor) so printed tickets come out in the same order shown on
@@ -327,6 +331,11 @@ class EkanbanCircuitService
             ->orderBy('master_conveyor.conveyor')
             ->orderBy('assy_schedule_circuit.issue')
             ->get();
+
+        // Isi tiket mengikuti salinan master saat generate, bukan master sekarang.
+        app(KanbanSnapshotService::class)->overlayCircuits($circuits);
+
+        return $circuits;
     }
 
     /**
@@ -364,7 +373,8 @@ class EkanbanCircuitService
                 // Print status - MIN means all must be printed for group to be "printed"
                 DB::raw('MIN(assy_schedule_circuit.is_printed) as is_printed'),
                 DB::raw('MAX(assy_schedule_circuit.last_printed_at) as last_printed_at'),
-                DB::raw('MAX(assy_schedule_circuit.print_count) as print_count')
+                DB::raw('MAX(assy_schedule_circuit.print_count) as print_count'),
+                DB::raw('MAX(assy_schedule_circuit.snapshot_id) as snapshot_id')
             ])
             ->groupBy([
                 'assy_schedule_circuit.assy_schedule_id',
@@ -782,6 +792,7 @@ class EkanbanCircuitService
                 DB::raw('MAX(assy_schedule_circuit.last_printed_at) as last_printed_at'),
                 DB::raw('MAX(assy_schedule_circuit.print_count) as print_count'),
                 DB::raw('MAX(users.name) as printed_by'),
+                DB::raw('MAX(assy_schedule_circuit.snapshot_id) as snapshot_id'),
             ])
             ->groupBy([
                 'assy_schedule_circuit.assy_schedule_id',
@@ -886,6 +897,7 @@ class EkanbanCircuitService
         $start = (int) $request->input('start', 0);
         $length = (int) $request->input('length', 10);
         $data = $length == -1 ? $query->get() : $query->skip($start)->take($length)->get();
+        app(KanbanSnapshotService::class)->overlayCircuits($data);
 
         $result = [];
         foreach ($data as $index => $row) {
@@ -909,6 +921,7 @@ class EkanbanCircuitService
         $this->applyHistoryFilters($query, $request);
 
         $rows = $query->orderBy(DB::raw('MAX(assy_schedule_circuit.last_printed_at)'), 'desc')->get();
+        app(KanbanSnapshotService::class)->overlayCircuits($rows);
 
         return $rows->values()->map(function ($row, $index) {
             return $this->formatHistoryRow($row, $index + 1);

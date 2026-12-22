@@ -14,6 +14,7 @@ use App\Http\Controllers\Schedule\ScheduleVerificationController;
 use App\Http\Controllers\Schedule\EkanbanCircuitController;
 use App\Http\Controllers\Schedule\EkanbanShikakeController;
 use App\Http\Controllers\Schedule\ManualListingController;
+use App\Http\Controllers\Schedule\GenerateKanbanController;
 use App\Http\Controllers\MasterData\MasterAreaController;
 use App\Http\Controllers\MasterData\MasterCarlineController;
 use App\Http\Controllers\MasterData\MasterFamilyController;
@@ -110,6 +111,7 @@ Route::middleware('auth')->group(function () {
         // Jalur 3 segmen supaya tidak tertangkap route resource master-conveyor/{id}.
         Route::get('master-conveyor/sirep/preview', [MasterConveyorController::class, 'syncPreview'])->name('master-conveyor.sirep-preview');
         Route::post('master-conveyor/sirep/apply', [MasterConveyorController::class, 'syncApply'])->name('master-conveyor.sirep-apply');
+        Route::post('master-conveyor/sirep/add', [MasterConveyorController::class, 'syncAdd'])->name('master-conveyor.sirep-add');
         Route::get('master-conveyor/areas/data', [MasterConveyorController::class, 'getAreas'])->name('master-conveyor.areas');
         Route::get('master-conveyor/families/data', [MasterConveyorController::class, 'getFamilies'])->name('master-conveyor.families');
 
@@ -166,6 +168,15 @@ Route::middleware('auth')->group(function () {
         Route::get('schedule-verification/preview-unverify', [ScheduleVerificationController::class, 'previewUnverify'])->name('schedule-verification.preview-unverify');
         Route::post('schedule-verification/unverify', [ScheduleVerificationController::class, 'unverify'])->name('schedule-verification.unverify');
         Route::post('schedule-verification/reset-balance', [ScheduleVerificationController::class, 'resetBalance'])->name('schedule-verification.reset-balance');
+
+        // Generate Kanban per CO (conveyor bermode per_co)
+        Route::get('generate-kanban', [GenerateKanbanController::class, 'index'])->name('generate-kanban.index');
+        Route::get('generate-kanban/data', [GenerateKanbanController::class, 'data'])->name('generate-kanban.data');
+        Route::get('generate-kanban/assy-options', [GenerateKanbanController::class, 'assyOptions'])->name('generate-kanban.assy-options');
+        Route::post('generate-kanban/draft', [GenerateKanbanController::class, 'saveDraft'])->name('generate-kanban.draft');
+        Route::delete('generate-kanban/draft', [GenerateKanbanController::class, 'resetDraft'])->name('generate-kanban.draft-reset');
+        Route::post('generate-kanban/generate', [GenerateKanbanController::class, 'generate'])->name('generate-kanban.generate');
+        Route::post('generate-kanban/cancel', [GenerateKanbanController::class, 'cancel'])->name('generate-kanban.cancel');
 
         // Listing Manual (input listing langsung, di samping listing SIREP)
         Route::get('listing-manual', [ManualListingController::class, 'index'])->name('listing-manual.index');

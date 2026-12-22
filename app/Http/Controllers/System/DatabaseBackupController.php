@@ -26,6 +26,8 @@ class DatabaseBackupController extends Controller
         'assy_schedule_shikake' => 'release_date',
         'listing_stage'         => 'listing_date_time',
         'kanban_generation_log' => 'schedule_date',
+        'kanban_generation'     => 'schedule_date',
+        'generate_draft'        => 'schedule_date',
         'addition_log_circuit'  => 'addition_date',
         'addition_log_shikake'  => 'addition_date',
         'defect_log_circuit'    => 'defect_date',

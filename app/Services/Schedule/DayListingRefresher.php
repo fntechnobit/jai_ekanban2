@@ -116,6 +116,17 @@ class DayListingRefresher
             $isiBerubah        = $sync['changes'] !== [];
         }
 
+        // Conveyor generate per CO tidak punya jadwal rencana yang perlu disusun ulang:
+        // listing yang berubah langsung mengubah saldonya.
+        if ($conveyor->isPerCo()) {
+            $hasil['message'] = $isiBerubah ? 'Listing SIREP diperbarui.' : 'Listing sesuai SIREP.';
+            if ($isiBerubah) {
+                $hasil['status'] = self::REFRESHED;
+            }
+
+            return $hasil;
+        }
+
         $listings = $this->dayBuilder->listingQuery()
             ->where('conveyor', $conveyor->conveyor)
             ->whereDate('listing_date_time', $tanggal->format('Y-m-d'))

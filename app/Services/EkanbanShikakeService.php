@@ -92,6 +92,9 @@ class EkanbanShikakeService
             $data = $query->skip($start)->take($length)->get();
         }
 
+        // Tampilkan isi kanban sesuai salinan master saat generate.
+        app(KanbanSnapshotService::class)->overlayShikakes($data);
+
         // Highest cut off whose kanban may be printed right now - a cut off only
         // unlocks once every earlier cut off in the same scope is fully printed.
         $maxPrintableCutoff = $this->getMaxPrintableCutoff($request);
@@ -215,6 +218,7 @@ class EkanbanShikakeService
                 'assy_schedule_shikake.qty_listing',
                 'assy_schedule_shikake.qty_kanban',
                 'assy_schedule_shikake.cutoff as kanban_cutoff',
+                'assy_schedule_shikake.snapshot_id',
                 // Identifier fields from child tables
                 'master_shikake_bonder.bonder_no',
                 'master_shikake_joint.bonder_no as joint_bonder_no',
@@ -246,6 +250,12 @@ class EkanbanShikakeService
 
         foreach ($shikakes as $shikake) {
             $shikake->details = $details[$shikake->process][$shikake->shikake_id] ?? null;
+        }
+
+        // Isi tiket mengikuti salinan master saat generate, termasuk detail proses.
+        app(KanbanSnapshotService::class)->overlayShikakes($shikakes);
+
+        foreach ($shikakes as $shikake) {
             $shikake->identifier = $this->getIdentifierByProcess($shikake);
         }
 
@@ -370,7 +380,8 @@ class EkanbanShikakeService
                 // Print status - MIN means all must be printed for group to be "printed"
                 DB::raw('MIN(assy_schedule_shikake.is_printed) as is_printed'),
                 DB::raw('MAX(assy_schedule_shikake.last_printed_at) as last_printed_at'),
-                DB::raw('MAX(assy_schedule_shikake.print_count) as print_count')
+                DB::raw('MAX(assy_schedule_shikake.print_count) as print_count'),
+                DB::raw('MAX(assy_schedule_shikake.snapshot_id) as snapshot_id')
             ])
             ->groupBy([
                 'assy_schedule_shikake.assy_schedule_id',
@@ -761,6 +772,7 @@ class EkanbanShikakeService
                 DB::raw('MAX(assy_schedule_shikake.last_printed_at) as last_printed_at'),
                 DB::raw('MAX(assy_schedule_shikake.print_count) as print_count'),
                 DB::raw('MAX(users.name) as printed_by'),
+                DB::raw('MAX(assy_schedule_shikake.snapshot_id) as snapshot_id'),
             ])
             ->groupBy([
                 'assy_schedule_shikake.assy_schedule_id',
@@ -865,6 +877,7 @@ class EkanbanShikakeService
         $start = (int) $request->input('start', 0);
         $length = (int) $request->input('length', 10);
         $data = $length == -1 ? $query->get() : $query->skip($start)->take($length)->get();
+        app(KanbanSnapshotService::class)->overlayShikakes($data);
 
         $result = [];
         foreach ($data as $index => $row) {
@@ -888,6 +901,7 @@ class EkanbanShikakeService
         $this->applyHistoryFilters($query, $request);
 
         $rows = $query->orderBy(DB::raw('MAX(assy_schedule_shikake.last_printed_at)'), 'desc')->get();
+        app(KanbanSnapshotService::class)->overlayShikakes($rows);
 
         return $rows->values()->map(function ($row, $index) {
             return $this->formatHistoryRow($row, $index + 1);

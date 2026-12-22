@@ -446,6 +446,23 @@ class BalanceResetService
                         ->whereDate('schedule_date', '>', $cutoff)
                         ->delete();
 
+                    // Hasil Generate Kanban per CO tidak punya bentuk "rencana": barisnya dihapus
+                    // beserta catatan generate-nya, sehingga qty-nya kembali ke saldo.
+                    $generationIds = DB::table('assy_schedule')
+                        ->whereIn('id', $purge['schedule_ids'])
+                        ->whereNotNull('generation_id')
+                        ->distinct()
+                        ->pluck('generation_id');
+
+                    $counts['schedule'] += DB::table('assy_schedule')
+                        ->whereIn('id', $purge['schedule_ids'])
+                        ->whereNotNull('generation_id')
+                        ->delete();
+
+                    if ($generationIds->isNotEmpty()) {
+                        DB::table('kanban_generation')->whereIn('id', $generationIds)->delete();
+                    }
+
                     $counts['schedule'] += DB::table('assy_schedule')
                         ->whereIn('id', $purge['schedule_ids'])
                         ->update(['is_lock' => 0, 'verified_at' => null, 'verified_by' => null]);

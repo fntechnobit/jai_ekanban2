@@ -19,12 +19,11 @@
         </div>
         <div class="card-body">
             <div class="cv-info mb-3">
-                Daftar conveyor berasal dari <strong>API SIREP</strong> dan tidak dapat ditambah atau dihapus
-                dari sini. Tekan <strong>Sync Conveyor SIREP</strong> untuk menariknya. Conveyor yang sudah
-                tidak dikirim SIREP otomatis berstatus <span class="badge bg-secondary">Nonaktif</span> dan
-                berhenti ikut dijadwalkan maupun diverifikasi &mdash; datanya tidak dihapus.
-                Yang masih bisa diubah di sini: Area, Family, Kode Conveyor SIREP, Pallet Qty, dan Mulai Shift.
-                Jumlah shift tidak lagi disimpan &mdash; ia dihitung per tanggal saat generate, dari listing
+                Nama conveyor ditentukan di e-Kanban dan boleh berbeda dengan SIREP; listing tetap diambil
+                dengan <strong>Nama di SIREP</strong>. <strong>Sync Conveyor SIREP</strong> hanya memperbarui
+                kapasitas dan nama SIREP. Conveyor baru di SIREP ditambahkan dari daftar sinkronisasi, dan
+                conveyor yang sudah tidak dipakai dinonaktifkan dari form Edit &mdash; datanya tidak dihapus.
+                Jumlah shift tidak disimpan &mdash; ia dihitung per tanggal saat generate, dari listing
                 dibanding kapasitas lembur. Hari 1 shift dijadwalkan di Mulai Shift; hari 2 shift selalu
                 mulai dari shift 1.
             </div>
@@ -112,12 +111,12 @@
                 </div>
 
                 <div class="alert alert-warning py-2 small mb-3">
-                    Sinkronisasi <strong>menambah</strong> conveyor baru dari SIREP, <strong>memperbarui</strong>
-                    nama dan kapasitas yang sudah ada, dan <strong>menonaktifkan</strong> conveyor yang tidak
-                    dikirim lagi oleh SIREP. Tidak ada data yang dihapus. Conveyor yang kapasitasnya masih
-                    kosong di SIREP <strong>dilewati</strong> &mdash; tanpa kapasitas ia tidak bisa dijadwalkan.
-                    Jumlah shift tidak tersedia di API dan dihitung per tanggal saat generate. Jadwal yang
-                    sudah dibuat tidak ikut berubah.
+                    Sinkronisasi hanya <strong>memperbarui kapasitas</strong> dan <strong>nama SIREP</strong>
+                    conveyor yang sudah ada. Nama di e-Kanban dan status aktif tidak berubah. Conveyor
+                    <strong>baru</strong> di SIREP tidak ditambahkan otomatis &mdash; tekan
+                    <strong>Tambahkan</strong> pada barisnya bila dipakai. Conveyor yang <strong>tidak ada di
+                    SIREP</strong> hanya ditandai; nonaktifkan dari form Edit bila memang sudah tidak dipakai.
+                    Jadwal yang sudah dibuat tidak ikut berubah.
                 </div>
 
                 <div class="table-responsive">
@@ -216,6 +215,8 @@
             // Dua langkah: pratinjau dulu (tidak menulis apa pun), baru diterapkan.
             var sirepPreviewUrl = "{{ route('master-data.master-conveyor.sirep-preview') }}";
             var sirepApplyUrl   = "{{ route('master-data.master-conveyor.sirep-apply') }}";
+            var sirepAddUrl     = "{{ route('master-data.master-conveyor.sirep-add') }}";
+            var canUpdateConveyor = @json(auth()->user()->hasMenuPermission('master_conveyor', 'can_update'));
 
             function renderSirepRows(rows) {
                 var body = $('#sirep-sync-table tbody').empty();
@@ -226,14 +227,17 @@
                 }
 
                 var badge = {
-                    baru:     '<span class="badge bg-primary">baru</span>',
+                    baru:     '<span class="badge bg-primary">baru di SIREP</span>',
                     berubah:  '<span class="badge bg-warning text-dark">berubah</span>',
                     sama:     '<span class="badge bg-success">sama</span>',
-                    nonaktif: '<span class="badge bg-secondary">dinonaktifkan</span>',
-                    dilewati: '<span class="badge bg-light text-dark border">dilewati</span>'
+                    hilang:   '<span class="badge bg-secondary">tidak ada di SIREP</span>'
                 };
 
                 rows.forEach(function (r) {
+                    var tambah = (r.state === 'baru' && r.sirep_id && canUpdateConveyor)
+                        ? ' <button type="button" class="btn btn-outline-primary btn-sm ms-2 btn-sirep-add" data-id="' + r.sirep_id + '">'
+                          + '<i class="fa-solid fa-plus me-1"></i>Tambahkan</button>'
+                        : '';
                     body.append(
                         '<tr>' +
                         '<td>' + (r.sirep_name || '<span class="text-muted">&mdash;</span>') + '</td>' +
@@ -241,7 +245,7 @@
                         '<td class="text-end">' + (r.normal_capacity ?? '-') + '</td>' +
                         '<td class="text-end">' + (r.overtime_capacity ?? '-') + '</td>' +
                         '<td class="text-end">' + (r.capacity_lama ?? '<span class="text-muted">kosong</span>') + '</td>' +
-                        '<td>' + (badge[r.state] || '') + ' <small class="text-muted">' + (r.status || '') + '</small></td>' +
+                        '<td>' + (badge[r.state] || '') + ' <small class="text-muted">' + $('<span>').text(r.status || '').html() + '</small>' + tambah + '</td>' +
                         '</tr>'
                     );
                 });
@@ -273,12 +277,30 @@
                     });
             });
 
+            // Tambahkan satu conveyor baru dari SIREP. Namanya bisa diganti sesudahnya lewat Edit.
+            $(document).on('click', '.btn-sirep-add', function () {
+                var btn = $(this);
+                btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin me-1"></i>Menambahkan...');
+
+                $.post(sirepAddUrl, { _token: '{{ csrf_token() }}', sirep_id: btn.data('id') })
+                    .done(function (res) {
+                        btn.closest('td').find('.badge').attr('class', 'badge bg-success').text('ditambahkan');
+                        btn.replaceWith('<small class="text-success ms-2">' + $('<span>').text(res.message || 'Ditambahkan.').html() + '</small>');
+                        table.ajax.reload(null, false);
+                    })
+                    .fail(function (xhr) {
+                        var msg = (xhr.responseJSON && xhr.responseJSON.message) || 'Gagal menambahkan conveyor.';
+                        Swal.fire('Gagal!', msg, 'error');
+                        btn.prop('disabled', false).html('<i class="fa-solid fa-plus me-1"></i>Tambahkan');
+                    });
+            });
+
             $('#btn-sirep-apply').on('click', function () {
                 var btn = $(this);
 
                 Swal.fire({
                     title: 'Terapkan ke master?',
-                    text: 'Kapasitas conveyor akan ditimpa nilai dari SIREP. Jadwal yang sudah dibuat tidak berubah.',
+                    text: 'Kapasitas dan nama SIREP conveyor akan ditimpa nilai dari SIREP. Nama di e-Kanban dan jadwal yang sudah dibuat tidak berubah.',
                     icon: 'question',
                     showCancelButton: true,
                     confirmButtonText: 'Ya, terapkan',
@@ -321,6 +343,10 @@
                         $('#conveyor').val(conveyor.conveyor);
                         $('#masterConveyorModalLabel').text('Edit Conveyor — ' + conveyor.conveyor);
                         $('#sirep_conveyor_code').val(conveyor.sirep_conveyor_code || '');
+                        $('#is_active').val(conveyor.is_active ? '1' : '0');
+                        $('#deactivated_note').text(
+                            !conveyor.is_active && conveyor.deactivated_label ? 'Nonaktif sejak ' + conveyor.deactivated_label + '.' : ''
+                        );
                         $('#pallet_qty').val(conveyor.pallet_qty);
                         $('#shift_start').val(conveyor.shift_start || 1);
                         $('#capacity_display').text(
@@ -330,17 +356,7 @@
                         );
                         $('#capacity_synced_display').text(conveyor.capacity_synced_label || 'belum pernah');
 
-                        if (conveyor.is_active) {
-                            $('#status_display')
-                                .attr('class', 'cv-status cv-status-on')
-                                .text('Aktif — masih terdaftar di SIREP');
-                        } else {
-                            $('#status_display')
-                                .attr('class', 'cv-status cv-status-off')
-                                .text('Nonaktif' + (conveyor.deactivated_label ? ' sejak ' + conveyor.deactivated_label : '')
-                                      + ' — tidak ikut dijadwalkan');
-                        }
-                        
+
                         initFormSelect2();
                         
                         $('#master_area_id').val(conveyor.master_area_id).trigger('change');

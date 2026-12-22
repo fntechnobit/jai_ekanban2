@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rencana implementasi Generate Kanban per CO</title>
+<meta name="claude:search" content="Rencana implementasi halaman Generate Kanban per CO di e-Kanban: prinsip, temuan kode, perubahan tabel dan service, route, tahapan uji coba per conveyor, pengujian, risiko, dan keputusan. Dokumen teknis putih dengan pita hijau toska.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light;
+--bg:light-dark(#fff,#0c1616);--ink:light-dark(#122222,#e6efee);--mut:light-dark(#4d6060,#a3b7b5);
+--line:light-dark(#d3dedd,#294040);--soft:light-dark(#eef5f4,#142525);
+--teal:light-dark(#056464,#0a5252);--tealtx:light-dark(#056464,#6fd0c8);
+--org:light-dark(#b84e00,#ff9d4d);--orgbg:light-dark(#fff0e2,#3a2210);
+--red:light-dark(#b3261e,#ff9288);--redbg:light-dark(#fdecea,#3c1a17)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Golos Text","Segoe UI",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(4vw,16px)}
+.in{max-width:1240px;margin:auto}
+header{background:var(--teal);color:#fff}
+header .in{display:grid;gap:12px}
+h1{font-size:clamp(32px,4.6vw,48px);line-height:1.05;margin:0;font-weight:700;text-wrap:balance}
+header p{margin:0;max-width:68ch;font-size:17px}
+header small{font-size:14px;opacity:.9}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0 0 10px;font-weight:700;text-wrap:balance}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+nav{border-bottom:1px solid var(--line)}
+nav .in{display:flex;gap:22px;overflow-x:auto;padding:0 max(4vw,16px)}
+nav a{flex:none;padding:13px 0;color:var(--tealtx);text-decoration:none;font-weight:500;font-size:15px}
+nav a:hover{text-decoration:underline}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+button{min-height:44px;padding:8px 16px;border:1px solid var(--tealtx);border-radius:6px;background:var(--bg);color:var(--tealtx);font-weight:600;font-size:15px;cursor:pointer}
+button:hover:not(:disabled){background:var(--soft)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.pri{background:var(--teal);color:#fff;border-color:var(--teal)}
+button.pri:hover:not(:disabled){filter:brightness(1.15);background:var(--teal)}
+button.txt{border:0;background:none;padding:8px 6px;text-decoration:underline}
+
+/* mockup */
+#layar{padding-top:24px}
+.cta{display:inline-block;padding:12px 20px;border-radius:6px;background:var(--teal);color:#fff;font-weight:600;text-decoration:none}.cta:hover{filter:brightness(1.1)}
+.app{border:1px solid var(--line);border-radius:10px;overflow:clip;background:var(--bg)}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
+.bar h2{font-size:20px;margin:0;flex:1 1 200px}
+.bar label{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+.bar select,.bar input{min-height:44px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:6px 10px;font-size:16px}
+.bar input{width:150px}
+.sim{background:var(--soft)}
+.sim b{font-weight:600}
+.sim span{font-size:15px;flex:1 1 220px}
+.shifts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:16px;border-bottom:1px solid var(--line)}
+.shifts h3{font-size:14px;font-weight:600;color:var(--mut);margin-bottom:8px}
+.cos{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.co{min-height:92px;padding:7px 3px 9px;border:1px solid var(--line);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:space-between;font-weight:400;font-size:13px;line-height:1.25}
+.co b{font-size:15px}
+.co i{display:block;height:6px;width:80%;background:var(--line);border-radius:3px;overflow:hidden}
+.co i u{display:block;height:100%;background:var(--tealtx)}
+.co em{font-style:normal;font-weight:600;font-size:13px;min-height:17px}
+.co.run{background:var(--teal);color:#fff;border-color:var(--teal)}.co.run i{background:#ffffff55}.co.run i u{background:#fff}
+.co.run:hover:not(:disabled){background:var(--teal)}
+.co.tgt{background:var(--orgbg);border:2px solid var(--org)}.co.tgt em{color:var(--org)}
+.co.sel{box-shadow:0 0 0 3px var(--ink)}
+.act{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
+.act div{flex:1 1 280px;font-size:15px}
+.act strong{font-size:18px;display:block}
+.slot{padding:18px 16px 6px}
+.slot+.slot{border-top:6px solid var(--soft)}
+.sh{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:8px}
+.sh div{flex:1 1 260px}
+.sh h3{margin:0}
+.sh small{font-size:14px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:600;font-size:14px;color:var(--mut);border-bottom:2px solid var(--line);padding:8px 10px 8px 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--line);padding:9px 10px 9px 0;vertical-align:top}
+.n{text-align:right;font-variant-numeric:tabular-nums}
+.grid td:first-child{width:44px}
+.grid input[type=checkbox]{width:22px;height:22px;accent-color:light-dark(#056464,#4cb9b0);margin:2px}
+.grid small{display:block;font-size:13px;color:var(--mut)}
+.as{display:grid;gap:4px;justify-items:start}
+.as>span{display:flex;flex-wrap:wrap;gap:0 8px;align-items:baseline}
+.as>span>i{font-style:normal;min-width:128px}.as>span>b:first-of-type{min-width:30px;text-align:right;font-variant-numeric:tabular-nums}
+.st{font-weight:600;white-space:nowrap}
+.st.siap{color:var(--org)}.st.ok{color:var(--tealtx)}.st.late{color:var(--red)}.st.wait{color:var(--mut)}
+.grid button{min-height:36px;padding:3px 10px;font-size:14px}
+.as span[draggable=true]{cursor:grab}
+.as small,.atur small{display:inline;font-size:13px;color:var(--mut)}
+.co.over{outline:3px dashed var(--org);outline-offset:1px}
+.atur td,.stack .atur td:first-child{display:table-cell;width:auto;background:var(--soft);padding:14px}
+.atur form{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;font-size:15px}
+.ln{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.bk>b{flex:0 0 120px}.bk>span{flex:0 0 96px;font-size:15px}.bk form{margin-left:auto}
+.mut{list-style:none;margin:6px 0 0;padding:0;font-size:14px;max-width:640px}.mut li{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) 48px 80px;gap:10px;padding:4px 0}.mut b{text-align:right}
+.as em{font-style:normal;color:var(--red);font-size:14px;font-weight:500}.as .q{width:76px;min-height:38px;padding:4px 8px;font-size:16px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.warn{display:block;color:var(--red);font-weight:500;margin-top:4px}
+.atur label{display:flex;gap:6px;align-items:center}
+.atur input,.atur select{min-height:44px;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.atur input{width:76px}.atur select{max-width:100%}
+.atur button{min-height:44px}
+.atur p{margin:10px 0 0;max-width:none;font-size:15px}
+.atur p.bad{color:var(--red);font-weight:600}
+.aksi{display:flex;flex-wrap:wrap;gap:6px}
+.kosong{padding:10px 0 20px;color:var(--mut)}
+#toast{padding:12px 16px;background:var(--soft);border-bottom:1px solid var(--line);font-size:15px;font-weight:500}
+#toast.bad{background:var(--redbg);color:var(--red)}
+.cap{font-size:14px;color:var(--mut);margin:10px 0 0;max-width:none}
+
+/* isi */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+.tint{background:var(--soft)}
+.roll{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.roll li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.roll b{color:var(--org)}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;margin:20px 0 8px}
+.facts b{display:block;font-size:36px;line-height:1.1;font-weight:700;color:var(--tealtx)}
+.facts span{font-size:15px}
+.kb{display:grid;gap:10px;margin-top:8px}
+.kb>div{display:grid;grid-template-columns:130px minmax(0,1fr) 88px;gap:12px;align-items:center;font-size:15px}
+.tk{display:flex;flex-wrap:wrap;gap:6px}
+.tk span{border:1px solid var(--tealtx);border-radius:4px;padding:4px 9px;font-variant-numeric:tabular-nums;font-size:14px;background:var(--bg)}
+.tk span b{display:block;font-size:15px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;margin:16px 0 0;padding:0;list-style:none}
+.steps>li{border-top:4px solid var(--tealtx);padding-top:12px}
+.steps ul{margin:0;padding-left:18px;font-size:15px}
+.steps p{font-size:14px;margin:10px 0 0;color:var(--mut)}
+.ask td:first-child{font-weight:600;width:34%}
+.ask td:last-child{width:38%}
+code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+@media(max-width:960px){.shifts{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr)}.facts,.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){
+.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}
+.stack td,.stack td:first-child,.ask td:last-child{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;border:0;padding:3px 0;width:auto;text-align:left}
+.stack td::before{content:attr(data-l);color:var(--mut);font-weight:400;font-size:14px}
+.stack td:empty{display:none}.stack .atur,.stack .atur td,.stack .atur td:first-child{display:block}.stack .atur td::before{content:none}.bk>b{flex-basis:100%}.bk form{margin-left:0}.mut li{grid-template-columns:minmax(0,1fr) 44px 74px}.mut li span:nth-child(2){grid-row:2}
+.roll li{grid-template-columns:110px minmax(0,1fr)}.kb>div{grid-template-columns:minmax(0,1fr)}.facts b{font-size:30px}.bar input{width:120px}}
+@media(max-width:440px){.steps{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>Rencana implementasi Generate Kanban per CO</h1>
+<p>Menggantikan Schedule Verification secara bertahap, per conveyor. Tabel kanban, halaman Print, History, Defect, Addition, dan Balance Report tetap dipakai. Yang baru adalah cara mengisi tabel itu: per CO, dari saldo SIREP, tanpa verifikasi.</p>
+<small>Rencana 20 Desember 2026, berdasarkan keputusan di halaman konsep. Keputusan terakhir, hasil tahap 0, dan hasil tahap 1–3 dimasukkan 20 Desember 2026. Tahap 1 sampai 3 sudah dikerjakan di lokal dan belum di-commit.</small>
+</div></header>
+<nav aria-label="Bagian"><div class="in"><a href="konsep.html">Kembali ke konsep</a><a href="index.html">Simulasi</a><a href="#prinsip">Prinsip</a><a href="#kode">Kondisi kode</a><a href="#data">Perubahan data</a><a href="#logika">Perubahan logika</a><a href="#layar">Halaman</a><a href="#tahap">Tahapan</a><a href="#pindah">Pindah mode</a><a href="#uji">Pengujian</a><a href="#risiko">Risiko</a><a href="#hasil0">Hasil tahap 0</a><a href="#hasil2">Hasil tahap 2</a><a href="#hasil3">Hasil tahap 3</a><a href="#tanya">Keputusan</a></div></nav>
+
+<main>
+<section class="band" id="prinsip"><div class="in">
+<h2>Prinsip</h2>
+<table class="stack"><thead><tr><th>Prinsip</th><th>Akibatnya</th></tr></thead><tbody>
+<tr><td data-l="Prinsip"><code>assy_schedule</code> hanya berisi qty yang sudah di-generate</td><td data-l="Akibat">Setiap generate menulis baris <code>assy_schedule</code> dengan <code>is_lock = 1</code>. Semua query Print sudah mensyaratkan <code>is_lock != 0</code>, jadi Print, History, Defect, Addition, dan Dashboard tetap jalan tanpa diubah.</td></tr>
+<tr><td data-l="Prinsip">Saran pembagian tidak disimpan</td><td data-l="Akibat">Dihitung ulang setiap halaman dibuka dari listing, saldo, dan kapasitas. Yang disimpan hanya isian manual operator (draft) sampai CO itu di-generate.</td></tr>
+<tr><td data-l="Prinsip">Saldo = listing SIREP − yang sudah di-generate</td><td data-l="Akibat">Dihitung per conveyor × assy, tidak disimpan sebagai angka. Qty yang keluar dicatat FIFO ke baris listing tertua, sehingga relasi <code>listing_id</code> tetap ada untuk arsip dan penelusuran.</td></tr>
+<tr><td data-l="Prinsip">Mode dipilih per conveyor</td><td data-l="Akibat">Satu conveyor memakai verifikasi lama atau generate per CO, tidak pernah keduanya. Uji coba bisa dimulai dari 1 conveyor.</td></tr>
+<tr><td data-l="Prinsip">Kode lama tidak dihapus selama uji coba</td><td data-l="Akibat">Verifikasi, generator per shift, dan penyusun jadwal tetap ada untuk conveyor mode lama, dan menjadi jalan kembali bila uji coba gagal.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band tint" id="kode"><div class="in">
+<h2>Kondisi kode sekarang yang menentukan rencana</h2>
+<table class="stack"><thead><tr><th>Temuan</th><th>Letak</th><th>Akibat untuk rencana</th></tr></thead><tbody>
+<tr><td data-l="Temuan">Generate hanya per conveyor × tanggal × shift, dan selalu membangun ulang satu shift: balik saldo, hapus kanban, buat lagi.</td><td data-l="Letak"><code>KanbanGeneratorService::generateKanbanForSchedule</code>, satu-satunya pemanggil <code>verifySchedule</code></td><td data-l="Akibat">Perlu jalur generate baru yang hanya menambah kanban untuk satu generate, tanpa menyentuh kanban yang sudah ada.</td></tr>
+<tr><td data-l="Temuan">Nomor issue <code>001/00N</code> dihitung per item per shift, melintasi semua CO.</td><td data-l="Letak"><code>generateKanbanCarryOver</code></td><td data-l="Akibat">Diubah menjadi per item per generate. Nomor urut tetap melanjutkan <code>last_nomor_urut</code>.</td></tr>
+<tr><td data-l="Temuan">Ledger sisa lot unik per (conveyor, item, tanggal, shift) dan memakai <code>updateOrCreate</code>.</td><td data-l="Letak"><code>kanban_generation_log</code>, <code>unique_generation_group</code></td><td data-l="Akibat">Generate kedua di shift yang sama akan menimpa catatan pertama. Kunci unik harus diganti menjadi per generate.</td></tr>
+<tr><td data-l="Temuan">Tiket membaca hampir semua kolom langsung dari master saat dicetak; yang tersimpan di kanban hanya issue, barcode, qty, cutoff, dan release date.</td><td data-l="Letak"><code>EkanbanCircuitService::getCircuitsForPrint</code>, shikake ikut join bonder/joint/shield/dbl_crimp</td><td data-l="Akibat">Perlu salinan master yang dirujuk kanban.</td></tr>
+<tr><td data-l="Temuan">Penyusun jadwal otomatis membuat baris <code>assy_schedule</code> yang belum terkunci setiap kali Dashboard, Assy Scheduler, atau Verifikasi dibuka.</td><td data-l="Letak"><code>AssySchedulerService::susunJadwal</code>, <code>DayListingRefresher</code>, <code>initAssyAutoSync</code></td><td data-l="Akibat">Conveyor mode baru harus dilewati, kalau tidak baris rencana akan bercampur dengan baris generate.</td></tr>
+<tr><td data-l="Temuan">Kartu CO1–CO4 dan CO5 lembur sudah ada sebagai fungsi murni dan sudah punya unit test.</td><td data-l="Letak"><code>ShiftCapacityCalculator</code>, <code>DayScheduleBuilder::allocate</code>, <code>ListingAllocator</code></td><td data-l="Akibat">Dipakai ulang untuk saran pembagian, sesuai keputusan "logika CO5 sama seperti versi lama".</td></tr>
+<tr><td data-l="Temuan"><code>shift_start</code> di master conveyor sudah menentukan shift yang jalan pada hari 1 shift.</td><td data-l="Letak"><code>ShiftCapacityCalculator::runningShifts</code></td><td data-l="Akibat">Dipakai untuk urutan CO CV 1 shift: S1 tetap S1.</td></tr>
+<tr><td data-l="Temuan">Aturan print CO1 dan CO2 harus habis diprint sebelum CO3–CO5, per area.</td><td data-l="Letak"><code>CutoffPrintRule</code>, kolom <code>master_area.cutoff_print_rule</code></td><td data-l="Akibat">Tetap berlaku di mode baru. Dihitung dari kanban yang sudah di-generate, jadi CO yang belum di-generate tidak menahan print.</td></tr>
+<tr><td data-l="Temuan">Sinkron conveyor menonaktifkan conveyor yang hilang dari SIREP; listing dicocokkan dengan nama conveyor (teks), bukan id.</td><td data-l="Letak"><code>SirepConveyorSyncService::sync</code>, <code>listing_stage.conveyor</code></td><td data-l="Akibat">Nama lokal butuh kolom nama SIREP terpisah untuk mencocokkan listing.</td></tr>
+<tr><td data-l="Temuan">Tidak ada penjadwal (cron) di aplikasi.</td><td data-l="Letak"><code>routes/console.php</code>, <code>bootstrap/app.php</code></td><td data-l="Akibat">Arsip otomatis dijalankan Task Scheduler Windows; ditambah tombol manual.</td></tr>
+<tr><td data-l="Temuan">Backup per rentang tanggal dengan mysqldump sudah ada.</td><td data-l="Letak"><code>System/DatabaseBackupController</code> (commit f3c6aad)</td><td data-l="Akibat">Dipakai ulang untuk file arsip.</td></tr>
+<tr><td data-l="Temuan">Pembeda admin sudah ada: kelompok Super Admin dan Admin. Dipakai untuk print ulang dan verifikasi ulang.</td><td data-l="Letak"><code>User::isAdmin</code></td><td data-l="Akibat">Dipakai untuk membatasi Generate dan Batal. Tidak perlu tabel hak akses baru.</td></tr>
+<tr><td data-l="Temuan">Unit test yang ada tidak memakai database; test yang memakai database gagal di SQLite karena migrasi khusus MySQL.</td><td data-l="Letak"><code>tests/Unit/Services/Schedule</code>, <code>phpunit.xml</code></td><td data-l="Akibat">Logika baru dibuat sebagai fungsi murni supaya bisa diuji tanpa database; uji gabungan memakai salinan database produksi.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="data"><div class="in">
+<h2>Perubahan data</h2>
+<table class="stack"><thead><tr><th>Tabel</th><th>Perubahan</th><th>Untuk</th></tr></thead><tbody>
+<tr><td data-l="Tabel"><code>master_conveyor</code></td><td data-l="Perubahan">Tambah <code>generate_mode</code> (<code>verifikasi</code> | <code>per_co</code>, default <code>verifikasi</code>), <code>generate_mode_since</code>, dan nama SIREP bila kolomnya belum ada.</td><td data-l="Untuk">Uji coba per conveyor; nama lokal tidak ditimpa SIREP.</td></tr>
+<tr><td data-l="Tabel"><code>kanban_generation</code> (baru)</td><td data-l="Perubahan">Satu baris per generate: conveyor, tanggal, shift, CO rakit, jadwal print, token permintaan (unik), peringatan kapasitas (JSON), dibuat oleh dan kapan.</td><td data-l="Untuk">Batal per generate, nomor issue per generate, menolak klik ganda, menelusuri peringatan yang dilewati.</td></tr>
+<tr><td data-l="Tabel"><code>assy_schedule</code></td><td data-l="Perubahan">Tambah <code>generation_id</code>. Baris baru dibuat per baris listing yang terpakai (FIFO), dengan qty keluar, <code>cutoff</code> = CO rakit, <code>is_lock = 1</code>, <code>verified_at</code> = waktu generate.</td><td data-l="Untuk">Print dan semua pembaca lama tetap bekerja.</td></tr>
+<tr><td data-l="Tabel"><code>assy_schedule_circuit</code>, <code>assy_schedule_shikake</code></td><td data-l="Perubahan">Tambah <code>generation_id</code> dan <code>snapshot_id</code>.</td><td data-l="Untuk">Batal per generate; tiket membaca salinan master.</td></tr>
+<tr><td data-l="Tabel"><code>kanban_generation_log</code></td><td data-l="Perubahan">Tambah <code>generation_id</code> dan <code>cutoff</code>. Kunci unik lama diganti menjadi (<code>generation_id</code>, <code>item_type</code>, <code>master_id</code>). Mode baru memakai create, bukan <code>updateOrCreate</code>.</td><td data-l="Untuk">Ledger sisa lot per generate, bisa dibalik tepat.</td></tr>
+<tr><td data-l="Tabel"><code>generate_draft</code> (baru)</td><td data-l="Perubahan">Isian manual: conveyor, tanggal, shift, CO, assy, qty, diubah oleh dan kapan. Dihapus saat CO itu di-generate atau tombol Reset ditekan.</td><td data-l="Untuk">Qty yang diubah dan assy yang ditambah tetap tersimpan sampai di-generate, juga bila dibuka user lain.</td></tr>
+<tr><td data-l="Tabel"><code>kanban_snapshot_circuit</code>, <code>kanban_snapshot_shikake</code> (baru)</td><td data-l="Perubahan">Satu baris per versi kolom master yang tercetak, unik per hash isi. Kanban menunjuk ke sini.</td><td data-l="Untuk">Mengubah master tidak mengubah tiket lama. Ribuan kanban dengan master yang sama memakai satu salinan.</td></tr>
+</tbody></table>
+<p class="cap">Saldo, urutan CO, dan jadwal print tidak disimpan sebagai tabel; semuanya dihitung dari data di atas.</p>
+</div></section>
+
+<section class="band tint" id="logika"><div class="in">
+<h2>Perubahan logika</h2>
+<table class="stack"><thead><tr><th>Bagian</th><th>Isi</th></tr></thead><tbody>
+<tr><td data-l="Bagian"><code>Schedule/CoSequence</code> (baru, murni)</td><td data-l="Isi">Urutan CO per conveyor per hari: CO1–CO4 tiap shift yang jalan (<code>resolveShiftCount</code>, <code>runningShifts</code> dengan <code>shift_start</code>), ditambah CO5 bila SIREP menandai lembur (<code>is_overtime</code>) <b>atau</b> <code>isOvertimeDay</code> dari qty. Jadwal print = 2 langkah sebelumnya di urutan itu. Pada hari 1 shift, shift-nya selalu <code>shift_start</code> master (Mulai Shift), tetap per CV.</td></tr>
+<tr><td data-l="Bagian"><code>Schedule/CoPlanner</code> (baru, murni)</td><td data-l="Isi">Saran pembagian seperti di simulasi: saldo per assy dibawa dari hari ke hari, CO yang jam rakitnya lewat tidak diisi lagi, kapasitas per CO dari <code>calculateCutoffDistribution</code>, CO5 shift terakhir menampung sisa hanya bila lembur, isian draft dihormati. Qty CO5 dihitung sama seperti penjadwalan assy dari SIREP sekarang (<code>preMapCutoff5</code>); bila SIREP menandai lembur tetapi qty muat di kapasitas normal, CO5 tetap ada di urutan dengan qty 0.</td></tr>
+<tr><td data-l="Bagian"><code>SaldoService</code> (baru)</td><td data-l="Isi">Masuk = jumlah <code>listing_stage.qty</code> per conveyor × assy dalam batas data. Keluar = jumlah <code>assy_schedule.qty</code> yang terkunci, termasuk hasil verifikasi lama. Available untuk satu CO = saldo − draft assy itu di CO lain.</td></tr>
+<tr><td data-l="Bagian"><code>GenerateKanbanService::generate</code> (baru)</td><td data-l="Isi">Hanya Super Admin dan Admin (<code>User::isAdmin</code>, dicek di server). Dalam satu transaksi: kunci conveyor (<code>lockConveyorForScheduling</code>), hitung ulang saldo, tolak bila qty melebihi saldo, buat <code>kanban_generation</code>, tulis baris <code>assy_schedule</code> FIFO per listing, panggil generator, simpan peringatan kapasitas. Token permintaan mencegah klik ganda.</td></tr>
+<tr><td data-l="Bagian"><code>KanbanGeneratorService</code></td><td data-l="Isi">Tambah jalur per generate: kebutuhan per item dari baris generate itu, mulai dari <code>sisa</code> saat ini, nomor issue per generate, nomor urut melanjutkan, pembagian store memakai nomor CO, simpan <code>snapshot_id</code>, catat ledger per generate. Jalur per shift tetap untuk mode lama.</td></tr>
+<tr><td data-l="Bagian">Batal</td><td data-l="Isi">Hanya generate terakhir conveyor itu, dan hanya bila belum ada kanbannya yang diprint (<code>countPrintedKanbans</code>). Sisa lot dibalik dari <code>delta</code> ledger; kanban, ledger, dan baris <code>assy_schedule</code> generate itu dihapus; <code>last_nomor_urut</code> tidak dimundurkan supaya barcode tidak kembar. Yang sudah diprint ditolak dengan pesan "koreksi lewat Defect atau Addition", juga untuk admin. Hanya Super Admin dan Admin.</td></tr>
+<tr><td data-l="Bagian">Penyusun jadwal lama</td><td data-l="Isi"><code>susunJadwal</code>, <code>DayListingRefresher</code>, dan verifikasi melewati conveyor <code>per_co</code>. Verifikasi menolak conveyor <code>per_co</code> di server, bukan hanya di layar.</td></tr>
+<tr><td data-l="Bagian">Sinkron SIREP</td><td data-l="Isi">Saat halaman Generate Kanban dibuka: kapasitas conveyor dan listing ditarik memakai sinkron yang ada beserta pembatas <code>GuardsGenerate</code>. Sinkron conveyor hanya menulis kapasitas; tidak lagi mengganti nama, menambah, atau menonaktifkan. Conveyor SIREP baru ditampilkan untuk dipilih. Bila SIREP mati, halaman memakai data terakhir dengan jam datanya.</td></tr>
+<tr><td data-l="Bagian">Print</td><td data-l="Isi">Halaman Print Cutting dan Print Shikake tetap seperti sekarang: filter tanggal, shift, dan CO rakit. Query tidak berubah karena baris baru sudah terkunci. Aturan print CO1–CO2 dulu tetap berlaku, dihitung dari kanban yang sudah di-generate. Kolom tiket dibaca dari salinan bila <code>snapshot_id</code> terisi, dari master bila kosong (kanban lama).</td></tr>
+<tr><td data-l="Bagian">Laporan saldo</td><td data-l="Isi"><code>BalanceIntegrityService::carryOverBreaks</code> diurutkan per generate, bukan per tanggal dan shift. <code>BalanceReportService</code> menerima lebih dari satu ledger per shift. <code>BalanceResetService</code> ikut menghapus <code>kanban_generation</code> dan draft.</td></tr>
+<tr><td data-l="Bagian">Arsip 3 bulan</td><td data-l="Isi">Perintah <code>kanban:archive</code>: buat file SQL per bulan dengan logika backup per rentang, cek jumlah baris, lalu hapus bertahap: kanban, ledger, generate, jadwal, listing, log defect dan addition. Master, saldo sisa lot, dan nomor urut terakhir tidak pernah dihapus. Otomatis: Task Scheduler Windows menjalankan <code>php artisan kanban:archive</code> tiap tanggal 1 dini hari, tanpa penjadwal per menit supaya tidak menambah beban server. Manual: tombol "Arsipkan sekarang" di halaman Backup Database untuk Super Admin dan Admin. Setiap jalan dicatat (rentang, jumlah baris, nama file, hasil), dan arsip tidak menghapus apa pun bila pembuatan file gagal.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="layar"><div class="in two">
+<div><h2>Halaman Generate Kanban</h2>
+<p>Dipindahkan dari simulasi apa adanya: pilihan tanggal, filter area dan conveyor, tab jadwal print, tabel dengan qty, tombol + untuk popup tambah assy, kolom # berisi Reset, Generate, dan Batal, centang per tab, dan tombol Generate di header yang muncul hanya bila ada baris dicentang.</p>
+<p><b>Hak akses.</b> Super Admin dan Admin bisa mengubah qty, menambah assy, Reset, Generate, dan Batal. Pengguna lain, termasuk operator, hanya melihat: kolom qty terkunci dan tombol tidak tampil. Server menolak permintaan ubah dari non-admin walaupun tombolnya dipanggil langsung.</p>
+<ul>
+<li><code>Schedule/GenerateKanbanController</code> dengan middleware <code>check.menu:generate_kanban</code>.</li>
+<li>View Blade dan <code>public/js/generate-kanban.js</code> memakai DataTables dan select2 seperti halaman lain.</li>
+<li>Menu baru lewat migrasi dan <code>MenuSeeder</code>, hak lihat disalin dari menu verifikasi, mengikuti pola menu Listing Manual.</li>
+</ul></div>
+<div><h3>Route</h3>
+<table class="stack"><thead><tr><th>Route</th><th>Isi</th></tr></thead><tbody>
+<tr><td data-l="Route"><code>GET /generate-kanban</code></td><td data-l="Isi">Halaman</td></tr>
+<tr><td data-l="Route"><code>GET …/data</code></td><td data-l="Isi">Tab jadwal print satu tanggal dan baris satu tab</td></tr>
+<tr><td data-l="Route"><code>GET …/assy-options</code></td><td data-l="Isi">Isi popup tambah assy: jadwal SIREP, total, sudah generate, available</td></tr>
+<tr><td data-l="Route"><code>POST …/draft</code>, <code>DELETE …/draft</code></td><td data-l="Isi">Simpan qty atau assy tambahan; Reset. Admin saja.</td></tr>
+<tr><td data-l="Route"><code>POST …/generate</code></td><td data-l="Isi">Satu baris atau beberapa baris satu tab. Admin saja.</td></tr>
+<tr><td data-l="Route"><code>POST …/cancel</code></td><td data-l="Isi">Batal generate terakhir. Admin saja.</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band tint" id="tahap"><div class="in">
+<h2>Tahapan</h2>
+<ol class="steps">
+<li><h3>0. Persiapan</h3><ul><li>Cocokkan nama conveyor SIREP dan lokal; bereskan C6 ganda</li><li>Bandingkan <code>listing_stage.shift</code> dan <code>is_overtime</code> dengan hasil <code>ShiftCapacityCalculator</code></li><li>Catat berapa hari ke depan SIREP mengirim listing</li><li>Backup penuh, lalu coba pulihkan</li></ul><p>Selesai bila tidak ada conveyor yang tidak tercocokkan.</p></li>
+<li><h3>1. Master dan conveyor</h3><ul><li>Tabel salinan master; Print dan History membaca salinan</li><li>Sinkron conveyor hanya kapasitas; nama SIREP terpisah</li><li>Listing disimpan dengan nama lokal saat sinkron, supaya sekitar 20 query yang mencocokkan lewat nama tidak perlu diubah</li></ul><p>Bisa dipasang lebih dulu, mode lama ikut untung. Selesai bila mengubah master tidak mengubah hasil print ulang tiket lama.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> Salinan disimpan sebagai JSON per versi isi; filter Print tetap memakai master sekarang. Diuji pada salinan produksi (C4): 39 pemeriksaan lolos.</p></li>
+<li><h3>2. Mesin generate</h3><ul><li>Migrasi tabel dan <code>generate_mode</code></li><li><code>CoSequence</code>, <code>CoPlanner</code>, <code>SaldoService</code></li><li>Generator per generate, Batal</li><li>Penjaga di jalur lama</li></ul><p>Selesai bila, pada salinan data produksi satu minggu, total kanban dan sisa lot akhir per item sama dengan cara lama.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> C4 9–18 Des: 7.816 kanban, sama per item dengan cara lama, sisa lot dan nomor urut akhir juga sama. Lihat <a href="#hasil2">hasil tahap 2</a>.</p></li>
+<li><h3>3. Halaman</h3><ul><li>Controller, view, JS dari simulasi</li><li>Menu; ubah, Generate, dan Batal hanya admin</li><li>Sinkron saat halaman dibuka</li></ul><p>Selesai bila semua langkah di simulasi bisa dilakukan di aplikasi dengan data asli.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> Semua langkah simulasi dicoba di Chrome dengan data C4 dari salinan produksi. Lihat <a href="#hasil3">hasil tahap 3</a>.</p></li>
+<li><h3>4. Uji C4, lalu area Toyota Gedung C</h3><ul><li>Minimal satu minggu</li><li>Print dan aturan CO1–CO2, scan STO dengan nomor issue baru</li><li>Defect, Addition, Balance Report, cek integritas saldo</li><li>Batal sebelum dan sesudah print</li><li>Login operator: tidak bisa mengubah, Generate, atau Batal</li></ul><p>Selesai bila tidak ada kanban kurang atau ganda dan cek integritas saldo bersih.</p></li>
+<li><h3>5. Semua conveyor</h3><ul><li>Pindah mode di awal shift, per area</li><li>Menu verifikasi disembunyikan</li><li>Tombol arsip manual, lalu Task Scheduler bulanan dinyalakan terakhir</li></ul><p>Arsip baru dijalankan setelah file arsip pertama berhasil dipulihkan di komputer lain.</p></li>
+</ol>
+</div></section>
+
+<section class="band" id="pindah"><div class="in two">
+<div><h2>Pindah mode satu conveyor</h2>
+<ol>
+<li>Pilih awal shift. Jadwal yang sudah diverifikasi tetap dan dihitung sebagai sudah keluar dari saldo.</li>
+<li>Hapus baris rencana yang belum diverifikasi untuk conveyor itu mulai tanggal pindah.</li>
+<li>Set <code>generate_mode = per_co</code> di dalam kunci conveyor, supaya tidak bertabrakan dengan verifikasi yang sedang berjalan.</li><li>Dijalankan di server dengan <code>php artisan kanban:generate-mode C4 per_co --date=2026-12-21 --shift=1 --apply</code>. Tanpa <code>--apply</code> hanya menampilkan apa yang akan terjadi. Belum ada tombolnya di layar.</li>
+<li>Generate pertama di mode baru memakai sisa lot dan nomor urut yang sama, jadi tidak ada lompatan.</li>
+</ol></div>
+<div><h2>Kembali ke mode lama</h2>
+<p>Set <code>generate_mode = verifikasi</code>. Penyusun jadwal membuat rencana lagi untuk tanggal yang belum diverifikasi. Kanban yang sudah dibuat di mode baru tetap berlaku dan terlihat sebagai jadwal terkunci.</p>
+<p>Karena itu, selama uji coba kode lama tidak dihapus dan migrasi hanya menambah kolom, tidak mengubah arti kolom yang ada.</p></div>
+</div></section>
+
+<section class="band tint" id="uji"><div class="in">
+<h2>Pengujian</h2>
+<table class="stack"><thead><tr><th>Jenis</th><th>Isi</th></tr></thead><tbody>
+<tr><td data-l="Jenis">Unit test tanpa database</td><td data-l="Isi"><code>CoSequence</code>: pola 4 CO, pola 5 CO dengan CO5, CV 1 shift S1 dan S2, hari tanpa listing. <code>CoPlanner</code>: sisa pindah ke CO dan hari berikutnya, CO lewat, batas saldo, draft. Penomoran issue dan nomor urut per generate. Pola sama dengan <code>DayScheduleBuilderTest</code> yang sudah ada.</td></tr>
+<tr><td data-l="Jenis">Uji pada salinan produksi</td><td data-l="Isi">Pulihkan database produksi ke database lokal terpisah. Jalankan generate per CO untuk satu minggu data, bandingkan total kanban dan sisa lot akhir dengan hasil verifikasi lama, lalu jalankan <code>kanban:check-balance</code>.</td></tr>
+<tr><td data-l="Jenis">Uji di lantai produksi</td><td data-l="Isi">Satu conveyor lalu satu area: print lewat filter CO rakit yang ada, scan STO, defect, addition, batal, pergantian hari dengan sisa saldo, dan login operator yang hanya bisa melihat.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="risiko"><div class="in">
+<h2>Risiko dan penanganannya</h2>
+<table class="stack"><thead><tr><th>Risiko</th><th>Penanganan</th></tr></thead><tbody>
+<tr><td data-l="Risiko">Satu conveyor ter-generate dari dua jalur dan kanbannya ganda.</td><td data-l="Penanganan">Mode dicek di server pada verifikasi dan generate, keduanya di dalam kunci conveyor.</td></tr>
+<tr><td data-l="Risiko">Aturan print CO1–CO2 menahan print CO3 bila CO1 baru di-generate sebagian.</td><td data-l="Penanganan">Aturan tetap berlaku (sudah diputuskan) dan hanya menghitung kanban yang sudah di-generate. Diuji di tahap 4.</td></tr>
+<tr><td data-l="Risiko">Penghapusan listing berantai sampai ke kanban.</td><td data-l="Penanganan">Data SIREP tidak berubah dan baris yang punya kanban sudah dilindungi <code>isProtected</code>. Pengaman respons kosong dan penyusutan besar tetap.</td></tr>
+<tr><td data-l="Risiko">Arsip memotong saldo: listing lama terhapus, tetapi qty-nya dipakai generate yang lebih baru.</td><td data-l="Penanganan">Arsip memilih baris listing yang semua jadwalnya juga sudah lewat 3 bulan, mengikuti <code>listing_id</code>.</td></tr>
+<tr><td data-l="Risiko">Listing SIREP berubah sesudah di-generate. Jarang, tetapi terjadi: 2–17 Des ada 3 qty naik, 2 pindah tanggal, dan 3 listing (900 pcs) hilang dari 6.792.</td><td data-l="Penanganan">Qty naik dan pindah tanggal hanya mengubah saldo. Listing yang hilang sesudah di-generate membuat saldo minus; halaman menampilkannya sebagai peringatan, kanban yang sudah ada tidak diubah.</td></tr>
+<tr><td data-l="Risiko">Nomor issue baru tidak terbaca oleh scan STO atau label.</td><td data-l="Penanganan">Diuji di tahap 4 sebelum diperluas. Barcode tetap unik lewat nomor urut.</td></tr>
+<tr><td data-l="Risiko">Task Scheduler arsip tidak jalan (server mati, task terhapus) tanpa ada yang tahu.</td><td data-l="Penanganan">Halaman Backup menampilkan arsip terakhir dan tanggalnya; tombol manual tetap bisa dipakai kapan saja.</td></tr>
+<tr><td data-l="Risiko">Halaman Print tidak punya filter jadwal print, padahal satu jadwal print bisa berisi CO rakit berbeda per CV (misalnya saat S1 CO3: rakit S2 CO1 dan, untuk CV 1 shift, S1 CO1 besok).</td><td data-l="Penanganan">Filter tetap seperti sekarang (sudah diputuskan). Setiap baris di halaman Generate menampilkan tanggal, shift, dan CO rakit yang dipakai di filter Print.</td></tr>
+</tbody></table>
+<p class="cap">Temuan sampingan: <code>ScheduleVerificationController</code> tidak memakai middleware <code>check.menu</code>, berbeda dengan controller lain. Perlu ditutup terpisah.</p>
+</div></section>
+
+<section class="band" id="hasil0"><div class="in">
+<h2>Hasil tahap 0 (20 Des 2026)</h2>
+<p>Diperiksa pada salinan produksi 17 Des 2026 07:57 (<code>prod_ekanban2_1217</code>) dan dibandingkan dengan salinan 2 Des. API SIREP tidak bisa dijangkau dari komputer pengembang, jadi daftar conveyor SIREP dan jangkauan listing ke depan perlu dicek di server dengan <code>php artisan sirep:check</code>.</p>
+<table class="stack"><thead><tr><th>Pemeriksaan</th><th>Hasil</th><th>Tindak lanjut</th></tr></thead><tbody>
+<tr><td data-l="Pemeriksaan">Backup lalu pulihkan</td><td data-l="Hasil">Dump 331 MB dipulihkan dalam 1 menit 49 detik. 42 tabel, jumlah baris semuanya sama dengan isi dump.</td><td data-l="Tindak lanjut">Lolos. Diulang dengan dump terbaru sebelum tahap 4.</td></tr>
+<tr><td data-l="Pemeriksaan">Nama conveyor SIREP dan lokal</td><td data-l="Hasil">49 conveyor hidup, semuanya sudah punya <code>sirep_conveyor_id</code>. Semua listing dari API cocok persis dengan nama master. Yang tidak cocok hanya 43 nama lama dari koneksi DB SIREP (Feb–Agu), yang nanti ikut terarsip.</td><td data-l="Tindak lanjut">Pencocokan lewat id SIREP sudah siap. Nama lokal diterapkan saat sinkron (tahap 1).</td></tr>
+<tr><td data-l="Pemeriksaan">C6 ganda</td><td data-l="Hasil">Baris kedua (id 20) sudah dihapus lunak; semua query menyaringnya.</td><td data-l="Tindak lanjut">Aturan nama unik mengabaikan baris yang sudah dihapus.</td></tr>
+<tr><td data-l="Pemeriksaan">Conveyor tanpa area atau kapasitas</td><td data-l="Hasil">13 conveyor tanpa area, termasuk C5–C5F, AB15 D24N, AB17 BC, dan AB17 BNV yang punya jadwal tetapi tidak punya circuit maupun shikake (tidak menghasilkan kanban). AB16 BC punya listing sampai 18 Des tetapi kapasitasnya kosong.</td><td data-l="Tindak lanjut">Bukan calon uji coba. Area diisi sebelum conveyor itu pindah mode.</td></tr>
+<tr><td data-l="Pemeriksaan">Kolom <code>shift</code> listing</td><td data-l="Hasil">API SIREP tidak mengirim shift; semua baris API tersimpan 0. Jumlah shift memang dihitung aplikasi dari qty dan kapasitas.</td><td data-l="Tindak lanjut">Shift pada hari 1 shift hanya dari <code>shift_start</code> master (lihat keputusan di bawah).</td></tr>
+<tr><td data-l="Pemeriksaan">Shift pada hari 1 shift</td><td data-l="Hasil">Semua master <code>shift_start = 1</code> kecuali AB6-67SJ0A. Data lama dengan shift (Feb–Jul) mencatat C1, C6, C9, 12B, AT6, dan AT7 hampir selalu di S2 pada hari 1 shift; AT19, AT11, B3-ENG, dan AT9 berganti-ganti.</td><td data-l="Tindak lanjut">Perlu dipastikan, karena menentukan urutan CO dan jadwal print CV 1 shift.</td></tr>
+<tr><td data-l="Pemeriksaan">Penanda lembur SIREP dan hitungan aplikasi</td><td data-l="Hasil">Pada conveyor yang menghasilkan kanban, Agu–Des: 304 hari SIREP lembur padahal qty muat di kapasitas normal (paling banyak AT19, 12B, C9, B3-ENG), 82 hari sebaliknya, dari 2.147 hari. Penanda lembur sudah terisi untuk sebagian tanggal ke depan.</td><td data-l="Tindak lanjut">Perlu dipastikan, karena CO5 dihitung sebagai satu langkah +2.</td></tr>
+<tr><td data-l="Pemeriksaan">Jangkauan listing</td><td data-l="Hasil">Pada 17 Des pagi: 35 conveyor sudah punya listing 18 Des, 17–19 conveyor untuk 21–23 Des. 39% listing pertama masuk e-Kanban pada hari produksinya, tetapi ini dipengaruhi waktu halaman dibuka karena belum ada penjadwal.</td><td data-l="Tindak lanjut">Cukup untuk +2 CO (paling jauh CO1 besok dicetak 6 jam sebelumnya). Dipastikan dengan <code>sirep:check</code> di server.</td></tr>
+<tr><td data-l="Pemeriksaan">Data lebih dari 3 bulan</td><td data-l="Hasil">Sebelum 17 Sep: 10.834 listing, 4.023 jadwal, 173.178 kanban circuit dari 1,42 juta, 26.374 kanban shikake dari 156 ribu.</td><td data-l="Tindak lanjut">Arsip pertama memindahkan sekitar 12% kanban.</td></tr>
+<tr><td data-l="Pemeriksaan">Nama conveyor di tiket</td><td data-l="Hasil">Tiket mencetak nama dari master conveyor (lewat id). Kolom teks <code>master_circuit.conveyor</code> berbeda untuk sekitar 1.100 circuit (misalnya "CV B3"), tetapi tidak dicetak.</td><td data-l="Tindak lanjut">Tidak perlu diubah. Nama lokal otomatis tampil di tiket dan ikut tersalin.</td></tr>
+</tbody></table>
+<h3 style="margin-top:32px">Diputuskan dari hasil tahap 0 (20 Des 2026)</h3>
+<table class="stack ask"><thead><tr><th>Pertanyaan</th><th>Keputusan</th><th>Akibat di rencana</th></tr></thead><tbody>
+<tr><td data-l="Pertanyaan">Shift pada hari 1 shift</td><td data-l="Keputusan">Tetap per CV.</td><td data-l="Akibat">Memakai kolom Mulai Shift di Master Conveyor yang sudah ada. Nilainya dicek per CV (tabel di bawah) sebelum CV itu pindah mode.</td></tr>
+<tr><td data-l="Pertanyaan">Kapan CO5 ada</td><td data-l="Keputusan">Bila SIREP menandai lembur atau qty melebihi kapasitas normal. Perhitungan qty CO5 sama seperti penjadwalan assy dari SIREP sekarang.</td><td data-l="Akibat"><code>CoSequence</code> memakai kedua syarat; <code>CoPlanner</code> memakai <code>preMapCutoff5</code> apa adanya.</td></tr>
+<tr><td data-l="Pertanyaan">Conveyor uji coba pertama</td><td data-l="Keputusan">C4.</td><td data-l="Akibat">Mulai Shift C4 = S1 sudah sesuai data. Area Toyota Gedung C menyusul setelah Mulai Shift C1, C6, C7, dan C9 dipastikan.</td></tr>
+</tbody></table>
+<h3 style="margin-top:32px">Mulai Shift yang perlu dicek</h3>
+<p>Hari 1 shift pada data SIREP lama (Feb–Agu 2026, sebelum pindah ke API). Data ini sudah lama, jadi dipakai sebagai petunjuk, bukan acuan. CV lain yang menghasilkan kanban tercatat S1 dan sesuai master; seri AB tidak punya data lama karena namanya berbeda.</p>
+<table class="stack"><thead><tr><th>CV</th><th>Area</th><th>Mulai Shift sekarang</th><th>Hari S1 : S2 (data lama)</th></tr></thead><tbody>
+<tr><td data-l="CV">C1</td><td data-l="Area">Toyota Gedung C</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">0 : 90</td></tr>
+<tr><td data-l="CV">C6</td><td data-l="Area">Toyota Gedung C</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">0 : 89</td></tr>
+<tr><td data-l="CV">C9</td><td data-l="Area">Toyota Gedung C</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">0 : 85</td></tr>
+<tr><td data-l="CV">C7</td><td data-l="Area">Toyota Gedung C</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">1 : 9</td></tr>
+<tr><td data-l="CV">12B</td><td data-l="Area">Mazda</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">0 : 69</td></tr>
+<tr><td data-l="CV">AT7</td><td data-l="Area">Toyota Gedung A</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">2 : 78</td></tr>
+<tr><td data-l="CV">AT6</td><td data-l="Area">Toyota Gedung A</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">0 : 55</td></tr>
+<tr><td data-l="CV">AT2</td><td data-l="Area">Toyota Gedung A</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">0 : 6</td></tr>
+<tr><td data-l="CV">AT19</td><td data-l="Area">Toyota Gedung A</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">33 : 40</td></tr>
+<tr><td data-l="CV">AT11</td><td data-l="Area">Toyota Gedung A</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">47 : 31</td></tr>
+<tr><td data-l="CV">AT9</td><td data-l="Area">Toyota Gedung A</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">49 : 20</td></tr>
+<tr><td data-l="CV">B3-ENG</td><td data-l="Area">Nissan</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">46 : 33</td></tr>
+<tr><td data-l="CV">C4</td><td data-l="Area">Toyota Gedung C</td><td data-l="Sekarang">S1</td><td data-l="S1 : S2">30 : 0 (sesuai)</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band tint" id="hasil2"><div class="in">
+<h2>Hasil tahap 2 (20 Des 2026)</h2>
+<p>Diuji pada salinan produksi 17 Des 2026 (<code>tahap2_ekanban2</code>) dengan migrasi tahap 1 dan 2. Semua uji berjalan di dalam transaksi yang dibatalkan di akhir, jadi datanya tetap.</p>
+<table class="stack"><thead><tr><th>Pemeriksaan</th><th>Hasil</th></tr></thead><tbody>
+<tr><td data-l="Pemeriksaan">Sama dengan cara lama</td><td data-l="Hasil">C4, 8 hari kerja 9–18 Des. Saldo dikembalikan ke keadaan sebelum 9 Des, lalu dijalankan dua kali: verifikasi lama per shift, dan generate per CO dengan qty yang sama per CO (31 generate). Hasilnya 7.816 kanban di keduanya, sama per item untuk 453 item, dan sisa lot serta nomor urut akhir sama untuk semua item.</td></tr>
+<tr><td data-l="Pemeriksaan">Saran pembagian</td><td data-l="Hasil">Unit test: tanpa sisa dari hari sebelumnya, saran per CO sama persis dengan penyusun jadwal lama, termasuk hari lembur 2 shift dan CV 1 shift di S2. 17 unit test baru lolos.</td></tr>
+<tr><td data-l="Pemeriksaan">Generate</td><td data-l="Hasil">Baris jadwal terkunci per baris listing (FIFO), kanban punya <code>generation_id</code> dan salinan master, nomor issue 001/00N per generate, nomor urut melanjutkan. Klik ganda, qty melebihi saldo, CO5 di hari tanpa lembur, CO yang jam rakitnya lewat, dan login operator ditolak. Melebihi kapasitas CO boleh dengan peringatan. Isian manual di CO lain memesan saldo.</td></tr>
+<tr><td data-l="Pemeriksaan">Batal</td><td data-l="Hasil">Hanya generate terakhir; sisa lot kembali tepat, nomor urut tidak mundur, saldo kembali. Ditolak bila ada kanbannya yang sudah diprint, untuk generate yang bukan terakhir, dan untuk operator.</td></tr>
+<tr><td data-l="Pemeriksaan">Jalur lama</td><td data-l="Hasil">Verify, unverify, simpan verifikasi, dan Manage Assy Scheduler menolak conveyor per CO. Penyusun jadwal melewatinya. Hapus jadwal di Assy Scheduler tidak menyentuh hasil generate per CO. Conveyor lain (C7) tetap seperti biasa: verifikasi ulang menghasilkan kanban yang sama dan ledger tetap satu baris per shift.</td></tr>
+<tr><td data-l="Pemeriksaan">Print dan saldo</td><td data-l="Hasil">Halaman Print Cutting memuat kanban hasil generate per CO tanpa diubah. Cek integritas saldo dan titik putus carry-over bersih untuk baris per CO.</td></tr>
+<tr><td data-l="Pemeriksaan">Migrasi</td><td data-l="Hasil">±3 detik pada salinan produksi (indeks ledger 300 ribu baris dibangun ulang); rollback mengembalikan kunci unik lama.</td></tr>
+<tr><td data-l="Pemeriksaan">Waktu</td><td data-l="Hasil">Sekitar 2 detik per generate (31 generate dalam 52–62 detik), dibanding 3–4 detik per shift pada verifikasi lama. 47 pemeriksaan gabungan lolos.</td></tr>
+</tbody></table>
+<h3 style="margin-top:32px">Aturan yang ditetapkan saat membuat tahap 2</h3>
+<table class="stack"><thead><tr><th>Hal</th><th>Aturan</th></tr></thead><tbody>
+<tr><td data-l="Hal">Saldo sejak kapan</td><td data-l="Aturan">Dihitung dari listing mulai tanggal conveyor pindah mode (dan tidak lebih tua dari 3 bulan). Listing sebelum itu milik verifikasi lama.</td></tr>
+<tr><td data-l="Hal">CO yang jam rakitnya lewat</td><td data-l="Aturan">Tidak diberi saran dan tidak bisa di-generate; assy-nya diisi ke CO berikutnya.</td></tr>
+<tr><td data-l="Hal">Listing hari depan</td><td data-l="Aturan">Saran hanya memakai listing yang tanggalnya sudah sampai. Menarik assy dari hari lain lewat isian manual (tombol +).</td></tr>
+<tr><td data-l="Hal">CO5 karena tanda lembur SIREP saja</td><td data-l="Aturan">Ada di setiap shift yang jalan hari itu, kapasitasnya 0. Sama dengan simulasi.</td></tr>
+<tr><td data-l="Hal">Circuit yang sama di beberapa store</td><td data-l="Aturan">Sisa pembagian per store dirotasi menurut nomor CO. Hasilnya sama dengan cara lama bila keempat CO shift itu terisi; total per store tetap seimbang.</td></tr>
+<tr><td data-l="Hal">Conveyor dikembalikan ke verifikasi</td><td data-l="Aturan">Shift yang berisi hasil generate per CO tidak bisa diverifikasi atau di-unverify, supaya kanbannya tidak terhapus tanpa saldo dibalik.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band" id="hasil3"><div class="in">
+<h2>Hasil tahap 3 (20 Des 2026)</h2>
+<p>Halaman <b>Schedule &gt; Generate Kanban</b> dipasang di salinan produksi 17 Des 2026 (<code>tahap2_ekanban2</code>). C4 dipindah ke generate per CO mulai S1 21 Des, lalu halaman dicoba dua cara: lewat permintaan HTTP dengan login admin dan operator, dan di Chrome sungguhan. Jam pengujian Minggu 20 Des malam, jadi semua CO 21–23 Des masih bisa di-generate.</p>
+<figure style="margin:20px 0"><img src="assets/tahap3-halaman.png" alt="Halaman Generate Kanban di aplikasi: tab jadwal print 21 Des, baris C4 S1 CO1 sudah di-generate (238 cutting, 56 shikake, Siap print, tombol Batal) dan S1 CO2 belum di-generate dengan qty yang bisa diubah" style="max-width:100%;border:1px solid #d0d4d9;border-radius:6px"><figcaption style="color:#5b6470;margin-top:6px;font-size:13px">Sesudah generate S1 CO1: baris itu Siap print dengan tombol Batal; S1 CO2 memakai saldo yang tersisa. Banner merah adalah sinkron SIREP yang gagal karena SIREP tidak terjangkau dari komputer uji; data terakhir tetap tampil.</figcaption></figure>
+<table class="stack"><thead><tr><th>Pemeriksaan</th><th>Hasil</th></tr></thead><tbody>
+<tr><td data-l="Pemeriksaan">Tab jadwal print</td><td data-l="Hasil">S1 CO1–CO5 dan S2 CO1–CO5 per tanggal print, ditambah tab Awal untuk dua CO pertama sejak pindah mode. Tab print 21 S1 CO1 berisi rakit 21 S1 CO3; tab 21 S1 CO3 berisi rakit 22 S1 CO1 (C4 satu shift, jadi +2 CO menyeberang hari).</td></tr>
+<tr><td data-l="Pemeriksaan">Ubah qty, tambah assy, Reset</td><td data-l="Hasil">Qty diubah di baris dan langsung tersimpan; CO lain menyesuaikan. Qty melebihi saldo dipangkas ke saldo dengan pesan. Popup + menampilkan assy yang belum ada di baris, jadwal SIREP per tanggal, total, sudah generate, dan available. Reset mengembalikan baris ke saran semula.</td></tr>
+<tr><td data-l="Pemeriksaan">Generate</td><td data-l="Hasil">Per baris dan lewat centang + tombol Generate di atas. 33 pcs menjadi 238 kanban cutting dan 56 shikake (sekitar 5 detik). Klik ganda tidak membuat generate kedua; qty melebihi saldo ditolak.</td></tr>
+<tr><td data-l="Pemeriksaan">Batal</td><td data-l="Hasil">Tombol hanya di generate terakhir CV itu. Begitu satu kanban diprint, tombolnya hilang dan permintaan batal ditolak server. Sesudah batal, baris kembali ke saran dan tombol pindah ke generate sebelumnya.</td></tr>
+<tr><td data-l="Pemeriksaan">Operator</td><td data-l="Hasil">Halaman terbuka hanya untuk dilihat: tanpa kotak qty, centang, +, Generate, Reset, dan Batal. Permintaan langsung ke server untuk menyimpan, generate, atau batal juga ditolak.</td></tr>
+<tr><td data-l="Pemeriksaan">Sinkron SIREP</td><td data-l="Hasil">Saat halaman dibuka, kapasitas dan listing 3 hari diperbarui lewat jalur yang sama dengan Dashboard, dengan pengaman yang sama. Bila SIREP tidak bisa dihubungi, data terakhir tetap tampil dan banner menyebutkan sebabnya.</td></tr>
+<tr><td data-l="Pemeriksaan">Kecepatan</td><td data-l="Hasil">Memuat data satu tanggal, 50 conveyor dengan data 3 bulan: semula 9 detik, sesudah dioptimalkan 2 detik. Satu area (6 conveyor) sudah 1,5 detik sebelum optimasi.</td></tr>
+<tr><td data-l="Pemeriksaan">Ulang uji tahap 2</td><td data-l="Hasil">47 pemeriksaan tahap 2 tetap lolos; 43 pemeriksaan tahap 3 lolos.</td></tr>
+</tbody></table>
+<figure style="margin:20px 0"><img src="assets/tahap3-tambah-assy.png" alt="Popup Tambah assy untuk C4 rakit S1 CO3 21 Des: daftar assy dengan jadwal SIREP per tanggal, total SIREP, sudah generate, dan available" style="max-width:100%;border:1px solid #d0d4d9;border-radius:6px"><figcaption style="color:#5b6470;margin-top:6px;font-size:13px">Popup tambah assy. Di belakangnya terlihat qty yang dipangkas ke saldo (72) dengan peringatan melebihi kapasitas.</figcaption></figure>
+<h3 style="margin-top:32px">Aturan yang ditetapkan saat membuat tahap 3</h3>
+<table class="stack"><thead><tr><th>Hal</th><th>Aturan</th></tr></thead><tbody>
+<tr><td data-l="Hal">Isian manual di CO yang sudah lewat</td><td data-l="Aturan">Tidak menahan saldo lagi; qty-nya kembali ke saldo dan masuk saran CO berikutnya, sama seperti saran yang tidak sempat di-generate.</td></tr>
+<tr><td data-l="Hal">Mengubah satu qty</td><td data-l="Aturan">Seluruh isi CO itu disimpan sebagai isian manual, supaya assy lain di baris yang sama tidak hilang. Tombol Reset mengembalikannya ke saran.</td></tr>
+<tr><td data-l="Hal">Jumlah kanban sebelum generate</td><td data-l="Aturan">Kolom Cutting dan Shikake menampilkan "-" sampai baris itu di-generate. Perkiraannya butuh menjalankan perhitungan sisa lot untuk setiap baris; angka pasti muncul sesudah generate.</td></tr>
+<tr><td data-l="Hal">Tab Awal</td><td data-l="Aturan">Dua CO pertama sesudah pindah mode tidak punya jadwal print di urutan, jadi dikumpulkan di tab Awal dan berstatus Telat print: dicetak secepatnya.</td></tr>
+<tr><td data-l="Hal">Pilihan tanggal</td><td data-l="Aturan">Dari 3 hari ke belakang sampai tanggal print terakhir yang punya listing. Tanggal awal adalah tanggal CO yang sedang berjalan, atau tanggal print berikutnya bila hari ini tidak ada.</td></tr>
+<tr><td data-l="Hal">Generate beberapa CV</td><td data-l="Aturan">Dijalankan satu per satu menurut jam rakit, dengan tanda kemajuan. Bila satu baris gagal, baris CV yang sama sesudahnya dilewati; CV lain tetap jalan.</td></tr>
+<tr><td data-l="Hal">Jaringan putus saat generate</td><td data-l="Aturan">Percobaan ulang memakai token yang sama, sehingga generate yang sebenarnya sudah tersimpan tidak terulang.</td></tr>
+<tr><td data-l="Hal">Akses menu</td><td data-l="Aturan">Disalin dari Schedule Verification. Siapa pun yang punya akses bisa melihat; mengubah, Generate, dan Batal tetap hanya Super Admin dan Admin.</td></tr>
+</tbody></table>
+</div></section>
+
+<section class="band tint" id="tanya"><div class="in">
+<h2>Sudah diputuskan (20 Des 2026)</h2>
+<table class="stack ask"><thead><tr><th>Pertanyaan</th><th>Keputusan</th><th>Akibat di rencana</th></tr></thead><tbody>
+<tr><td data-l="Pertanyaan">Halaman Print perlu filter jadwal print?</td><td data-l="Keputusan">Tidak. Print Cutting dan Print Shikake tetap seperti sekarang.</td><td data-l="Akibat">Tidak ada perubahan di halaman Print selain membaca salinan master.</td></tr>
+<tr><td data-l="Pertanyaan">Aturan print CO1–CO2 dulu tetap berlaku?</td><td data-l="Keputusan">Tetap berlaku.</td><td data-l="Akibat">Dihitung dari kanban yang sudah di-generate; diuji di tahap 4.</td></tr>
+<tr><td data-l="Pertanyaan">Arsip otomatis atau manual?</td><td data-l="Keputusan">Otomatis, ditambah manual.</td><td data-l="Akibat">Task Scheduler Windows tiap tanggal 1, dan tombol "Arsipkan sekarang" di halaman Backup.</td></tr>
+<tr><td data-l="Pertanyaan">Siapa yang boleh Generate dan Batal?</td><td data-l="Keputusan">Super Admin dan Admin saja. Operator tidak bisa.</td><td data-l="Akibat">Memakai <code>User::isAdmin</code>, dicek di server. Operator hanya melihat halaman.</td></tr>
+</tbody></table>
+</div></section>
+</main>
+
+</body>
+</html>
