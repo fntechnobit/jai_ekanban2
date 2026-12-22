@@ -12,6 +12,42 @@ use Picqer\Barcode\Types\TypeCode39;
 class BarcodeHelper
 {
     /**
+     * QR yang isinya unik per kanban (barcode_kanban, qrcode_shikake) sebagai data URI,
+     * TANPA file cache. Dulu setiap kanban meninggalkan satu PNG di storage/app/public/
+     * cache - tidak pernah terpakai lagi, sampai ±1,5 juta file dalam satu folder dan print
+     * ikut melambat (22-12-2026). Gambarnya identik dengan versi cache (renderQrDataUri yang
+     * sama); bedanya hanya dikirim di dalam HTML tiket, jadi browser juga tidak perlu
+     * mengunduhnya terpisah. QR dari master tetap memakai generateQRCodeCached.
+     *
+     * @return string|null data URI PNG, atau null bila teks kosong / gagal dibuat
+     */
+    public static function generateQRCodeInline($text)
+    {
+        if (empty($text)) {
+            return null;
+        }
+
+        try {
+            return self::renderQrDataUri((string) $text);
+        } catch (\Throwable $e) {
+            Log::error('QR generation failed: ' . $e->getMessage() . ' | data: ' . $text);
+            return null;
+        }
+    }
+
+    /** Satu-satunya tempat setting QR - dipakai versi inline maupun cache. */
+    private static function renderQrDataUri(string $text): string
+    {
+        $options = new QROptions([
+            'outputType' => QRCode::OUTPUT_IMAGE_PNG,
+            'scale' => 5,
+            'imageTransparent' => false
+        ]);
+
+        return (new QRCode($options))->render($text);
+    }
+
+    /**
      * Generate cached QR code - reuses existing if same content
      *
      * @param string $text Text to encode in QR code
@@ -39,13 +75,7 @@ class BarcodeHelper
             }
 
             // Generate new QR code
-            $options = new QROptions([
-                'outputType' => QRCode::OUTPUT_IMAGE_PNG,
-                'scale' => 5,
-                'imageTransparent' => false
-            ]);
-            $qrcode = new QRCode($options);
-            $qrCodeDataUri = $qrcode->render($text);
+            $qrCodeDataUri = self::renderQrDataUri((string) $text);
             
             // Extract and save
             $qrCodeData = explode(',', $qrCodeDataUri)[1];
@@ -373,13 +403,13 @@ class BarcodeHelper
      */
     public static function generateCircuitBarcodes($circuit, $qrTextField = 'barcode_kanban', $qrFallbackField = 'cct_no', $barcodeField = 'barcode_mesin', $barcodeFallbackField = 'cct_code')
     {
-        // Generate QR Code using cached method
-        $qrText = !empty($circuit->$qrTextField) ? $circuit->$qrTextField : ($circuit->$qrFallbackField ?? '');
-        if (!empty($qrText)) {
-            $qrPath = self::generateQRCodeCached($qrText, 'circuit');
-            if ($qrPath) {
-                $circuit->qr_code_path = $qrPath;
-            }
+        // QR kanban unik per kanban -> data URI tanpa file. Cadangan (cct_no) berasal dari
+        // master dan berulang di banyak kanban, jadi tetap di-cache.
+        $qrPath = !empty($circuit->$qrTextField)
+            ? self::generateQRCodeInline($circuit->$qrTextField)
+            : (!empty($circuit->$qrFallbackField) ? self::generateQRCodeCached($circuit->$qrFallbackField, 'circuit') : null);
+        if ($qrPath) {
+            $circuit->qr_code_path = $qrPath;
         }
 
         // Generate Barcode (Code 39) using cached method

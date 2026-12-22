@@ -258,8 +258,9 @@ class EkanbanShikakeController extends Controller
     private function generateShikakeBarcodes($shikake, $processData, $process)
     {
         // QR code for barcode_kanban (common for all processes)
+        // Unik per kanban -> data URI tanpa file (lihat BarcodeHelper::generateQRCodeInline)
         if (!empty($shikake->barcode_kanban)) {
-            $shikake->qr_code_path = BarcodeHelper::generateQRCodeCached($shikake->barcode_kanban, 'shikake');
+            $shikake->qr_code_path = BarcodeHelper::generateQRCodeInline($shikake->barcode_kanban);
         }
         
         // Process-specific barcodes

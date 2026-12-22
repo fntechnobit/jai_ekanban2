@@ -1179,11 +1179,19 @@
             await Promise.all(imgs.map(async (img) => {
                 const label = img.alt || 'gambar';
                 try {
-                    const dataUri = await toDataUri(img.currentSrc || img.src);
+                    const src = img.currentSrc || img.src;
+                    const dataUri = await toDataUri(src);
                     await new Promise((resolve, reject) => {
                         img.onload = resolve;
                         img.onerror = () => reject(new Error('gagal ditampilkan'));
-                        img.src = dataUri;
+                        // QR kanban sudah dikirim server sebagai data URI. Mengisi ulang src
+                        // yang sama belum tentu memicu onload lagi (print bisa menggantung),
+                        // jadi gambar seperti itu cukup ditunggu sampai selesai dimuat.
+                        if (src !== dataUri) {
+                            img.src = dataUri;
+                        } else if (img.complete) {
+                            if (img.naturalWidth) resolve(); else reject(new Error('gagal ditampilkan'));
+                        }
                     });
                     if (!img.naturalWidth) throw new Error('gambar kosong');
                 } catch (e) {
