@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\AssySchedule;
+use App\Models\AssyScheduleCircuit;
+use App\Models\AssyScheduleShikake;
 use App\Models\ListingStage;
 use App\Models\MasterConveyor;
 use App\Services\Schedule\DayListingRefresher;
@@ -17,6 +19,9 @@ class ScheduleVerificationService
 {
     /** Kode galat verify: listing berubah, layar harus dimuat ulang sebelum mengunci. */
     public const LISTING_CHANGED = 'listing_changed';
+
+    /** Kode galat verify/unverify: shift ini sudah punya kanban yang tercetak. */
+    public const PRINTED_KANBAN = 'printed_kanban';
 
     protected KanbanGeneratorService $kanbanGenerator;
     protected ShiftCapacityCalculator $capacityCalculator;
@@ -1006,6 +1011,28 @@ class ScheduleVerificationService
                 ];
             }
 
+            // Verify ulang shift yang kanbannya sudah tercetak akan menghapus kanban itu
+            // (jadwal dihapus → kanban ikut terhapus lewat cascade) lalu menerbitkan nomor
+            // baru — circuit yang sudah di-cutting bisa di-cutting lagi. Tidak pernah sah;
+            // bila memang harus disusun ulang, admin melakukan unverify terlebih dahulu.
+            $tercetak = $this->kanbanGenerator->countPrintedKanbans($conveyorId, $date->format('Y-m-d'), (int) $shift);
+            if ($tercetak['total'] > 0) {
+                DB::rollBack();
+
+                Log::warning('Verify ditolak: shift sudah punya kanban tercetak', [
+                    'conveyor_id' => $conveyorId,
+                    'date'        => $date->format('Y-m-d'),
+                    'shift'       => $shift,
+                    'printed'     => $tercetak,
+                ]);
+
+                return [
+                    'success' => false,
+                    'code'    => self::PRINTED_KANBAN,
+                    'message' => $this->printedKanbanMessage($tercetak, 'diverifikasi ulang'),
+                ];
+            }
+
             Log::info("verifySchedule called", [
                 'conveyor_id' => $conveyorId,
                 'date' => $date->format('Y-m-d'),
@@ -1295,13 +1322,39 @@ class ScheduleVerificationService
             }
         }
 
+        $tercetak = $this->kanbanGenerator->countPrintedKanbans((int) $conveyorId, $date, (int) $shift);
+
         return [
             'success'    => true,
             'restorable' => $restorable,
             'lost'       => $lost,
-            'has_warning'=> count($lost) > 0,
+            'has_warning'=> count($lost) > 0 || $tercetak['total'] > 0,
             'has_transfer' => count($restorable) + count($lost) > 0,
+            'printed'    => $tercetak,
+            'printed_message' => $tercetak['total'] > 0
+                ? $this->printedKanbanMessage($tercetak, 'di-unverify')
+                : null,
         ];
+    }
+
+    /** Pesan penolakan untuk shift yang kanbannya sudah tercetak. */
+    private function printedKanbanMessage(array $tercetak, string $tindakan): string
+    {
+        $rincian = [];
+        if ($tercetak['circuit'] > 0) {
+            $rincian[] = $tercetak['circuit'] . ' kanban circuit';
+        }
+        if ($tercetak['shikake'] > 0) {
+            $rincian[] = $tercetak['shikake'] . ' kanban shikake';
+        }
+
+        return sprintf(
+            'Shift ini sudah punya %s yang tercetak, jadi tidak bisa %s. Kanban tercetak sudah beredar '
+            . 'dan di-cutting; bila jadwal disusun ulang, kanban itu terhapus beserta riwayat print-nya '
+            . 'lalu terbit nomor baru, sehingga circuit yang sama bisa di-cutting dua kali.',
+            implode(' dan ', $rincian),
+            $tindakan
+        );
     }
 
     /**
@@ -1392,7 +1445,7 @@ class ScheduleVerificationService
      * Reverses balance, clears kanbans, then regenerates schedules from listing_stage
      * to restore the pre-verification state.
      */
-    public function unverifySchedule($conveyorId, $date, $shift)
+    public function unverifySchedule($conveyorId, $date, $shift, bool $allowPrinted = false)
     {
         try {
             DB::beginTransaction();
@@ -1403,6 +1456,47 @@ class ScheduleVerificationService
             // Unverify menyusun ulang shift ini dengan DayScheduleBuilder — tidak boleh
             // berselang-seling dengan generate atau verify pada conveyor yang sama.
             $this->lockConveyorForScheduling($conveyorId);
+
+            // Kanban yang sudah tercetak akan terhapus beserta riwayat print-nya. Operator
+            // ditolak; admin boleh melanjutkan secara sadar ($allowPrinted, dicek di
+            // controller) dan setiap kejadian dicatat lengkap dengan barcode yang hilang.
+            $tercetak = $this->kanbanGenerator->countPrintedKanbans((int) $conveyorId, $dateStr, (int) $shift);
+            if ($tercetak['total'] > 0) {
+                if (!$allowPrinted) {
+                    DB::rollBack();
+
+                    Log::warning('Unverify ditolak: shift sudah punya kanban tercetak', [
+                        'conveyor_id' => $conveyorId,
+                        'date'        => $dateStr,
+                        'shift'       => $shift,
+                        'printed'     => $tercetak,
+                    ]);
+
+                    return [
+                        'success' => false,
+                        'code'    => self::PRINTED_KANBAN,
+                        'message' => $this->printedKanbanMessage($tercetak, 'di-unverify'),
+                        'printed' => $tercetak,
+                    ];
+                }
+
+                $scheduleIds = AssySchedule::where('conveyor_id', $conveyorId)
+                    ->whereDate('schedule', $dateStr)
+                    ->where('shift', $shift)
+                    ->pluck('id');
+
+                Log::warning('Unverify shift dengan kanban tercetak oleh admin', [
+                    'conveyor_id'      => $conveyorId,
+                    'date'             => $dateStr,
+                    'shift'            => $shift,
+                    'user_id'          => Auth::id(),
+                    'printed'          => $tercetak,
+                    'circuit_barcodes' => AssyScheduleCircuit::whereIn('assy_schedule_id', $scheduleIds)
+                        ->where('is_printed', true)->pluck('barcode_kanban')->all(),
+                    'shikake_barcodes' => AssyScheduleShikake::whereIn('assy_schedule_id', $scheduleIds)
+                        ->where('is_printed', true)->pluck('barcode_kanban')->all(),
+                ]);
+            }
 
             // Step 0: Restore transferred items back to their origin (if origin still unverified)
             $restoreResult = $this->restoreTransferredItemsToOrigin($conveyorId, $dateStr, $shift);

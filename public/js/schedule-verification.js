@@ -266,7 +266,31 @@ $(function () {
     });
 
     function showUnverifyConfirmation(conveyorId, date, shift, preview) {
+        // Shift yang kanbannya sudah tercetak: operator tidak boleh unverify, admin harus
+        // mengetik konfirmasi (kanban tercetak ikut terhapus beserta riwayat print-nya).
+        var printed = (preview && preview.printed && preview.printed.total > 0) ? preview.printed : null;
+        var PRINTED_CONFIRM = 'HAPUS KANBAN TERCETAK';
+
+        if (printed && !preview.can_force_printed) {
+            Swal.fire({
+                icon: 'error',
+                title: 'Tidak bisa unverify',
+                html: '<div class="text-start">' + escapeHtml(preview.printed_message) +
+                    '<br><br>Hubungi admin bila jadwal ini memang harus disusun ulang.</div>',
+                width: 600
+            });
+            return;
+        }
+
         var html = '<p class="mb-2">Tindakan ini akan <strong>membuka kunci jadwal</strong> dan meregenerasi ulang dari listing asli.</p>';
+
+        if (printed) {
+            html += '<div class="alert alert-danger text-start mb-2" style="font-size: 12px;">';
+            html += '<strong><i class="fa-solid fa-print me-1"></i>KHUSUS ADMIN — ' + printed.total + ' KANBAN SUDAH TERCETAK</strong><br>';
+            html += escapeHtml(preview.printed_message);
+            html += '<br><br>Pastikan kanban fisiknya sudah ditarik. Ketik <strong>' + PRINTED_CONFIRM + '</strong> untuk melanjutkan.';
+            html += '</div>';
+        }
 
         if (preview && preview.has_transfer) {
             if (preview.restorable && preview.restorable.length > 0) {
@@ -294,7 +318,7 @@ $(function () {
 
         html += '<p class="mb-0">Lanjutkan?</p>';
 
-        Swal.fire({
+        var swalOptions = {
             title: 'Unverify Schedule?',
             html: html,
             icon: (preview && preview.has_warning) ? 'warning' : 'question',
@@ -304,7 +328,18 @@ $(function () {
             confirmButtonText: (preview && preview.has_warning) ? 'Ya, tetap unverify!' : 'Ya, unverify!',
             cancelButtonText: 'Batal',
             width: 600
-        }).then(function(result) {
+        };
+        if (printed) {
+            swalOptions.input = 'text';
+            swalOptions.inputPlaceholder = PRINTED_CONFIRM;
+            swalOptions.inputValidator = function(value) {
+                if ((value || '').trim() !== PRINTED_CONFIRM) {
+                    return 'Ketik ' + PRINTED_CONFIRM + ' untuk melanjutkan';
+                }
+            };
+        }
+
+        Swal.fire(swalOptions).then(function(result) {
             if (!result.isConfirmed) return;
             $.ajax({
                 url: routeUrls.unverify,
@@ -313,7 +348,8 @@ $(function () {
                     _token: routeUrls.csrfToken,
                     conveyor_id: conveyorId,
                     date: date,
-                    shift: shift
+                    shift: shift,
+                    allow_printed: printed ? 1 : 0
                 },
                 beforeSend: function() {
                     Swal.fire({
