@@ -70,7 +70,7 @@ class EkanbanShikakeService
             'identifier',                    // 2 - Code
             'conveyor',                      // 3 - CV
             'family',                        // 4 - Family
-            'master_shikake.qty',            // 5 - Qty
+            'qty',                           // 5 - Qty (lot kanban saat generate)
             'issue_count',                   // 6 - Issue count
             'barcodes',                      // 7 - Kanban
             'shift',                         // 8 - Shift
@@ -200,8 +200,10 @@ class EkanbanShikakeService
                 // Must be aliased to the same name "qty" (not shikake_qty) so it is
                 // returned last and overrides assy_schedule.qty pulled in by the
                 // assy_schedule.* wildcard above — the print ticket must show the
-                // per-kanban qty (master_shikake.qty), not the schedule's total qty.
-                'master_shikake.qty as qty',
+                // per-kanban qty, not the schedule's total qty. Diambil dari qty_kanban
+                // (lot saat generate), BUKAN master_shikake.qty, supaya tiket tetap sama
+                // dengan barcode-nya bila lot di master diubah sesudah generate.
+                'assy_schedule_shikake.qty_kanban as qty',
                 'master_shikake.family',
                 'master_shikake.sequence',
                 'master_shikake.image_path',
@@ -346,7 +348,7 @@ class EkanbanShikakeService
                 'master_shikake.process',
                 'master_shikake.machine',
                 'master_shikake.family',
-                'master_shikake.qty',
+                DB::raw('MAX(assy_schedule_shikake.qty_kanban) as qty'), // lot saat generate, bukan master
                 'master_shikake.sequence',
                 'master_conveyor.conveyor',
                 'master_conveyor.pallet_qty',
@@ -740,7 +742,7 @@ class EkanbanShikakeService
                 'master_shikake.process',
                 'master_shikake.machine',
                 'master_shikake.family',
-                'master_shikake.qty',
+                DB::raw('MAX(assy_schedule_shikake.qty_kanban) as qty'), // lot saat generate, bukan master
                 'master_shikake.sequence',
                 'master_conveyor.conveyor',
                 'assy_schedule.assy',

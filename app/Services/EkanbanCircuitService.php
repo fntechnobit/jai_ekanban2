@@ -63,7 +63,7 @@ class EkanbanCircuitService
             'master_circuit.shikake_code', // 2 - Shikake
             'master_conveyor.conveyor',    // 3 - CV
             'master_circuit.family',       // 4 - Family
-            'master_circuit.qty',          // 5 - Qty
+            'qty',                         // 5 - Qty (lot kanban saat generate)
             null,                          // 6 - Issue (not orderable)
             'master_circuit.sequence',     // 7 - Seq
             null,                          // 8 - Kanban (not orderable)
@@ -246,11 +246,13 @@ class EkanbanCircuitService
                 'master_circuit.acc_2c',
                 'master_circuit.tube_2',
                 'master_circuit.mark_2',
-                // Must stay named "qty" (not aliased) and listed after assy_schedule.*
-                // above so it overrides assy_schedule.qty pulled in by the wildcard —
-                // the print ticket must show the per-kanban qty (master_circuit.qty),
-                // not the schedule's total qty.
-                'master_circuit.qty',
+                // Must stay named "qty" and listed after assy_schedule.* above so it
+                // overrides assy_schedule.qty pulled in by the wildcard — the print
+                // ticket must show the per-kanban qty, not the schedule's total qty.
+                // Diambil dari qty_kanban (lot saat generate), BUKAN master_circuit.qty:
+                // bila lot di master diubah sesudah generate, tiket tetap sama dengan
+                // barcode-nya dan dengan saldo yang dihitung dari lot lama.
+                'assy_schedule_circuit.qty_kanban as qty',
                 'master_circuit.address',
                 'master_circuit.ta',
                 'master_circuit.tb',
@@ -340,7 +342,7 @@ class EkanbanCircuitService
                 'master_circuit.to_store',
                 'master_circuit.machine',
                 'master_circuit.family',
-                'master_circuit.qty',
+                DB::raw('MAX(assy_schedule_circuit.qty_kanban) as qty'), // lot saat generate, bukan master
                 'master_conveyor.conveyor',
                 'master_circuit.sequence',
                 'assy_schedule.assy',
@@ -719,7 +721,7 @@ class EkanbanCircuitService
                 'master_circuit.to_store',
                 'master_circuit.machine',
                 'master_circuit.family',
-                'master_circuit.qty',
+                DB::raw('MAX(assy_schedule_circuit.qty_kanban) as qty'), // lot saat generate, bukan master
                 'master_conveyor.conveyor',
                 'master_circuit.sequence',
                 'assy_schedule.assy',
