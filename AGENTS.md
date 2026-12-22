@@ -32,6 +32,7 @@ Server **tidak** memakai `git pull`. Server dimajukan ke commit yang dipilih, ka
 - **Kembali ke versi lama = kembalikan kodenya saja** (`git reset --hard <hash lama>`, `optimize:clear`, `up`). Jangan menyarankan `migrate:rollback --step=N`: bila migrate terputus, perintah itu membatalkan migration lama yang dipakai produksi. Karena itu setiap migration baru harus tetap bisa dipakai kode versi sebelumnya.
 - DDL MariaDB tidak bisa di-rollback. Setiap langkah migration baru harus memeriksa dulu apakah sudah dikerjakan (`Schema::hasColumn`, `hasIndex`), supaya migrate yang terputus bisa dijalankan ulang.
 - **Deploy di jam kerja: ±50 PC tetap memakai halaman versi lama sampai di-refresh.** Endpoint yang diubah harus tetap menerima permintaan halaman versi sebelumnya, dan balasannya harus tetap terbaca JS lama. Uji dengan membuka halaman di versi lama, memajukan servernya, lalu melanjutkan print, verify, dan import dari halaman itu.
+- **Sesudah `optimize:clear`, halaman yang ramai harus dibuka sekali dari satu PC selagi aplikasi masih ditutup** (`down --secret`). Laravel menulis tampilan terkompilasi dan `bootstrap/cache` tanpa kunci: 50 PC yang masuk bersamaan mendapat error 500 atau halaman tanpa sebagian isinya. `view:cache` tidak menolong di Windows, karena nama berkas hasil kompilasinya berbeda.
 - Waktu paling sepi: **Minggu sesudah pukul 05:00** (tidak ada print). Di hari kerja 05:00–06:30, atau 09:00–14:00 dengan pengumuman ke operator. Malam hari adalah jam kerja shift 2.
 
 ## Saat membuat commit

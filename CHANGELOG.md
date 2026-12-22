@@ -38,7 +38,7 @@ Developer dan AI agent: setiap commit yang menambah migration, kunci `.env`/conf
 | `a7ba548` | 22 Des | **Arsip data 1 bulan dengan saldo pindahan**, dan **perbaikan hasil pemeriksaan semua alur** (qty, print, akses, sinkron) | **Migration** (2). Arsip **mati** sampai diaktifkan (lihat bawah). Baca "Yang berubah bagi operator" |
 | `69b83fc`, `1fd5a25` | 22 Des | Catatan `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md`, dokumen rencana | — |
 | `a9f1fb5` | 22 Des | `kanban:check-balance` dari 75 detik menjadi 11 detik | — |
-| (sesudahnya) | 22 Des | Langkah deploy di jam kerja dan pemantauannya | — |
+| `6464fb6` dan sesudahnya | 22 Des | Langkah deploy di jam kerja dan pemantauannya | — |
 
 ### Langkah deploy
 
@@ -48,7 +48,7 @@ Waktu terbaik: **saat tidak ada produksi** (Minggu sesudah pukul 05:00, atau har
 
 - Selesaikan print, verifikasi, dan import (STO maupun master) sebelum aplikasi ditutup. Tutup form Verify yang masih terbuka.
 - Selama ±10 menit layar menampilkan "503 Service Unavailable". Halaman itu kembali sendiri, dan tidak perlu login ulang.
-- Sesudah aplikasi terbuka, tekan **F5 sekali** di setiap PC.
+- Sesudah aplikasi terbuka, tekan **F5 sekali** di setiap PC. Kalau halamannya error atau menunya hilang, tekan F5 sekali lagi.
 - Kalau muncul **"Status Print Belum Tersimpan"**, tiketnya sudah terkirim ke printer. Jangan print ulang dan jangan tutup halamannya. Tunggu aplikasi terbuka, lalu klik **Simpan Ulang Status**.
 - Kalau import STO terputus, tekan F5, pilih file yang sama, lalu pilih **"Hanya N baris yang belum"**.
 
@@ -112,7 +112,10 @@ Sudah digladikan (22 Des, data produksi, halaman versi lama terbuka di beberapa 
    - Kalau jendelanya tertutup atau muncul "BERHENTI", tempel blok yang sama sekali lagi. Migration melanjutkan dari langkah yang belum selesai.
    - Kalau tetap gagal, lakukan **Kembali ke versi lama** di bawah.
 
-6. **Uji dari satu PC printer selagi PC lain masih tertutup.** Buka `http://<alamat server>/ekanban2/public/cekdeploy` (alamat yang ditampilkan langkah 3 bisa kurang `public/`), lalu login. Footer harus menampilkan hash tujuan. Print satu kanban **circuit** dan satu **shikake** yang memang akan dicetak, dan pastikan QR-nya terbaca scanner. Kalau gagal, lakukan **Kembali ke versi lama** di bawah.
+6. **Uji dari satu PC printer selagi PC lain masih tertutup.** Buka `http://<alamat server>/ekanban2/public/cekdeploy` (alamat yang ditampilkan langkah 3 bisa kurang `public/`), lalu login. Footer harus menampilkan hash tujuan.
+
+   - Print satu kanban **circuit** dan satu **shikake** yang memang akan dicetak, dan pastikan QR-nya terbaca scanner. Kalau gagal, lakukan **Kembali ke versi lama** di bawah.
+   - **Buka sekali** Dashboard, Verification, Generate Kanban, Print Cutting, Print Shikake, History Print Cutting, History Print Shikake, Defect Cutting, dan Defect Shikake. Jangan dilewati: halaman yang pertama kali dibuka harus disiapkan server dulu, dan kalau 50 PC membukanya bersamaan, sebagian mendapat error atau halaman tanpa menu (diuji: 9 dari 300 halaman; 0 bila satu PC membukanya lebih dulu).
 
 7. **Buka aplikasi:**
 
@@ -184,7 +187,7 @@ C:\xampp\php\php.exe artisan up
 
 - Baris `git reset --hard HASH` membersihkan berkas baru yang terlanjur terpasang sebagian. Jangan dilewati.
 - `f3c6aad` adalah versi yang terpasang per 22 Des. Kalau hash yang dicatat di langkah 2 berbeda, pakai hash itu.
-- Sesudah itu semua PC tekan **F5**. Halaman versi baru yang belum di-refresh menolak print ("HTTP 405"), tanpa menyimpan apa pun.
+- Sesudah itu semua PC tekan **F5**, dan sekali lagi bila halamannya error atau menunya hilang. Halaman versi baru yang belum di-refresh menolak print ("HTTP 405"), tanpa menyimpan apa pun.
 - Aturan versi lama berlaku lagi: **unverify dan Reset Penuh menghapus kanban yang sudah tercetak tanpa memperingatkan.** Jangan pakai keduanya untuk shift yang sudah dicetak.
 - Menu Generate Kanban tetap tampil, tetapi halamannya tidak ada (404). Nonaktifkan lewat System → Menus.
 - **Jangan** jalankan `migrate:rollback`. Dengan `--step`, perintah itu bisa membatalkan migration lama yang dipakai produksi (aturan cut off per area, area family, kolom master circuit) dan print berhenti.
