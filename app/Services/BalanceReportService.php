@@ -31,6 +31,13 @@ use Carbon\Carbon;
  *
  * Only items that actually had activity on D are returned, so the report focuses
  * on rows whose balance changed and can be audited.
+ *
+ * Ledger Generate Kanban per CO (generation_id terisi) masuk ke tanggal generate itu
+ * DILAKUKAN, bukan tanggal rakitnya. Generate per CO berjalan 2 CO sebelum rakit, jadi
+ * generate untuk rakit besok terjadi hari ini, di sela defect dan addition hari ini.
+ * Bila dikelompokkan menurut tanggal rakit, rantai balance_before/after satu tanggal
+ * terselip kejadian tanggal lain dan kolom check menjadi tidak nol walaupun saldonya
+ * benar. Ledger verifikasi lama tetap menurut tanggal jadwal.
  */
 class BalanceReportService
 {
@@ -56,7 +63,12 @@ class BalanceReportService
         };
 
         // ---- Generation ledger ----
-        $genQuery = KanbanGenerationLog::whereDate('schedule_date', $date);
+        $genQuery = KanbanGenerationLog::where(function ($q) use ($date) {
+            $q->where(fn ($w) => $w->whereNull('generation_id')->whereDate('schedule_date', $date))
+              ->orWhere(fn ($w) => $w->whereNotNull('generation_id')
+                  ->where('created_at', '>=', $date . ' 00:00:00')
+                  ->where('created_at', '<', Carbon::parse($date)->addDay()->format('Y-m-d') . ' 00:00:00'));
+        });
         if ($conveyorId) {
             $genQuery->where('conveyor_id', $conveyorId);
         }

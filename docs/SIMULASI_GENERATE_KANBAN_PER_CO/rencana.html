@@ -143,9 +143,9 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <header class="band"><div class="in">
 <h1>Rencana implementasi Generate Kanban per CO</h1>
 <p>Menggantikan Schedule Verification secara bertahap, per conveyor. Tabel kanban, halaman Print, History, Defect, Addition, dan Balance Report tetap dipakai. Yang baru adalah cara mengisi tabel itu: per CO, dari saldo SIREP, tanpa verifikasi.</p>
-<small>Rencana 20 Desember 2026, berdasarkan keputusan di halaman konsep. Keputusan terakhir, hasil tahap 0, dan hasil tahap 1–3 dimasukkan 20 Desember 2026. Tahap 1 sampai 3 sudah dikerjakan di lokal dan belum di-commit.</small>
+<small>Rencana 20 Desember 2026, berdasarkan keputusan di halaman konsep. Tahap 1 sampai 3 sudah di-commit ke main 22 Desember 2026. Persiapan tahap 4 dan panduan uji coba C4 dimasukkan 22 Desember 2026.</small>
 </div></header>
-<nav aria-label="Bagian"><div class="in"><a href="konsep.html">Kembali ke konsep</a><a href="index.html">Simulasi</a><a href="#prinsip">Prinsip</a><a href="#kode">Kondisi kode</a><a href="#data">Perubahan data</a><a href="#logika">Perubahan logika</a><a href="#layar">Halaman</a><a href="#tahap">Tahapan</a><a href="#pindah">Pindah mode</a><a href="#uji">Pengujian</a><a href="#risiko">Risiko</a><a href="#hasil0">Hasil tahap 0</a><a href="#hasil2">Hasil tahap 2</a><a href="#hasil3">Hasil tahap 3</a><a href="#tanya">Keputusan</a></div></nav>
+<nav aria-label="Bagian"><div class="in"><a href="konsep.html">Kembali ke konsep</a><a href="index.html">Simulasi</a><a href="#prinsip">Prinsip</a><a href="#kode">Kondisi kode</a><a href="#data">Perubahan data</a><a href="#logika">Perubahan logika</a><a href="#layar">Halaman</a><a href="#tahap">Tahapan</a><a href="#pindah">Pindah mode</a><a href="#uji">Pengujian</a><a href="#risiko">Risiko</a><a href="#hasil0">Hasil tahap 0</a><a href="#hasil2">Hasil tahap 2</a><a href="#hasil3">Hasil tahap 3</a><a href="#hasil4">Uji coba C4</a><a href="#tanya">Keputusan</a></div></nav>
 
 <main>
 <section class="band" id="prinsip"><div class="in">
@@ -236,7 +236,7 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 <li><h3>1. Master dan conveyor</h3><ul><li>Tabel salinan master; Print dan History membaca salinan</li><li>Sinkron conveyor hanya kapasitas; nama SIREP terpisah</li><li>Listing disimpan dengan nama lokal saat sinkron, supaya sekitar 20 query yang mencocokkan lewat nama tidak perlu diubah</li></ul><p>Bisa dipasang lebih dulu, mode lama ikut untung. Selesai bila mengubah master tidak mengubah hasil print ulang tiket lama.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> Salinan disimpan sebagai JSON per versi isi; filter Print tetap memakai master sekarang. Diuji pada salinan produksi (C4): 39 pemeriksaan lolos.</p></li>
 <li><h3>2. Mesin generate</h3><ul><li>Migrasi tabel dan <code>generate_mode</code></li><li><code>CoSequence</code>, <code>CoPlanner</code>, <code>SaldoService</code></li><li>Generator per generate, Batal</li><li>Penjaga di jalur lama</li></ul><p>Selesai bila, pada salinan data produksi satu minggu, total kanban dan sisa lot akhir per item sama dengan cara lama.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> C4 9–18 Des: 7.816 kanban, sama per item dengan cara lama, sisa lot dan nomor urut akhir juga sama. Lihat <a href="#hasil2">hasil tahap 2</a>.</p></li>
 <li><h3>3. Halaman</h3><ul><li>Controller, view, JS dari simulasi</li><li>Menu; ubah, Generate, dan Batal hanya admin</li><li>Sinkron saat halaman dibuka</li></ul><p>Selesai bila semua langkah di simulasi bisa dilakukan di aplikasi dengan data asli.</p><p><b>20 Des: selesai di lokal, belum di-commit.</b> Semua langkah simulasi dicoba di Chrome dengan data C4 dari salinan produksi. Lihat <a href="#hasil3">hasil tahap 3</a>.</p></li>
-<li><h3>4. Uji C4, lalu area Toyota Gedung C</h3><ul><li>Minimal satu minggu</li><li>Print dan aturan CO1–CO2, scan STO dengan nomor issue baru</li><li>Defect, Addition, Balance Report, cek integritas saldo</li><li>Batal sebelum dan sesudah print</li><li>Login operator: tidak bisa mengubah, Generate, atau Batal</li></ul><p>Selesai bila tidak ada kanban kurang atau ganda dan cek integritas saldo bersih.</p></li>
+<li><h3>4. Uji C4, lalu area Toyota Gedung C</h3><ul><li>Minimal satu minggu</li><li>Print dan aturan CO1–CO2, scan STO dengan nomor issue baru</li><li>Defect, Addition, Balance Report, cek integritas saldo</li><li>Batal sebelum dan sesudah print</li><li>Login operator: tidak bisa mengubah, Generate, atau Batal</li></ul><p>Selesai bila tidak ada kanban kurang atau ganda dan cek integritas saldo bersih.</p><p><b>22 Des: persiapan selesai di lokal.</b> Simulasi 3 hari dengan jam nyata lolos, Balance Report diperbaiki, dan ada perintah pemeriksaan harian. Lihat <a href="#hasil4">uji coba C4</a>.</p></li>
 <li><h3>5. Semua conveyor</h3><ul><li>Pindah mode di awal shift, per area</li><li>Menu verifikasi disembunyikan</li><li>Tombol arsip manual, lalu Task Scheduler bulanan dinyalakan terakhir</li></ul><p>Arsip baru dijalankan setelah file arsip pertama berhasil dipulihkan di komputer lain.</p></li>
 </ol>
 </div></section>
@@ -370,7 +370,45 @@ code{font:14px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 </tbody></table>
 </div></section>
 
-<section class="band tint" id="tanya"><div class="in">
+<section class="band tint" id="hasil4"><div class="in">
+<h2>Tahap 4: persiapan dan panduan uji coba C4 (22 Des 2026)</h2>
+<p>Sebelum uji coba di server, C4 dijalankan per CO selama tiga hari (21–23 Des) di salinan produksi dengan jam kejadian yang sebenarnya: generate tepat di jam print, lalu print, defect, addition, Batal, dan generate tambahan di sela-selanya. Hasilnya 13 generate dan 3.153 kanban.</p>
+<table class="stack"><thead><tr><th>Pemeriksaan</th><th>Hasil</th></tr></thead><tbody>
+<tr><td data-l="Pemeriksaan">Kanban kurang atau ganda</td><td data-l="Hasil">Tidak ada. Jumlah kanban setiap generate sama dengan catatan ledger, barcode dan nomor urut tidak ada yang kembar, dan saldo SIREP 21–23 Des habis terpakai tanpa minus.</td></tr>
+<tr><td data-l="Pemeriksaan">Saldo kanban</td><td data-l="Hasil">Cek integritas saldo C4 tetap bersih. Setiap perpindahan sisa lot antar-generate cocok dengan addition dan defect di antaranya.</td></tr>
+<tr><td data-l="Pemeriksaan">Balance Report</td><td data-l="Hasil"><b>Diperbaiki.</b> Generate untuk rakit besok terjadi hari ini, di sela defect dan addition hari ini, sehingga kolom check tidak nol walaupun saldonya benar. Sekarang generate per CO dimasukkan ke tanggal generate itu dilakukan; verifikasi lama tetap menurut tanggal jadwal. Check 0 untuk semua item 20–23 Des.</td></tr>
+<tr><td data-l="Pemeriksaan">Batal</td><td data-l="Hasil">Sebelum print berhasil dan qty kembali ke saldo; sesudah satu kanban diprint ditolak.</td></tr>
+<tr><td data-l="Pemeriksaan">Aturan CO1–CO2</td><td data-l="Hasil">Area TOYOTA GEDUNG C <b>mematikan</b> aturan ini di Master Area (juga di produksi), jadi selama uji coba C4 aturan ini tidak berlaku. Bila dinyalakan, aturannya bekerja per mesin dan berlaku lintas mode: CO1/CO2 conveyor cara lama di mesin yang sama ikut menahan CO3 conveyor per CO, sama seperti antar conveyor lama.</td></tr>
+<tr><td data-l="Pemeriksaan">Scan STO</td><td data-l="Hasil">Format barcode tidak berubah, hanya angka issue. Aplikasi STO mengenali scan ganda dari CCT + issue + nomor urut + family + conveyor; nomor urut tetap unik, jadi tidak ada scan yang saling menimpa. Tetap perlu dicoba dengan kanban nyata.</td></tr>
+<tr><td data-l="Pemeriksaan">Kembali ke verifikasi</td><td data-l="Hasil">Diuji: jadwal hari berikutnya disusun hanya dari listing yang belum di-generate, verifikasi berjalan biasa, saldo bersih, nomor urut tidak kembar, dan shift yang berisi hasil per CO tetap tidak bisa diverifikasi.</td></tr>
+<tr><td data-l="Pemeriksaan">Pemeriksaan harian</td><td data-l="Hasil">Perintah baru <code>php artisan kanban:cek-per-co</code>: kanban kurang/ganda per generate, barcode dan nomor urut kembar, integritas saldo, Balance Report kemarin, dan saldo SIREP minus. Kode keluar 1 bila ada temuan. Diuji dengan satu kanban yang sengaja dihapus: langsung tertangkap.</td></tr>
+</tbody></table>
+
+<h3 style="margin-top:32px">Panduan uji coba C4</h3>
+<p>Hari H adalah hari pertama C4 memakai Generate Kanban, mulai S1 pukul 07.00.</p>
+<table class="stack"><thead><tr><th>Kapan</th><th>Siapa</th><th>Langkah</th></tr></thead><tbody>
+<tr><td data-l="Kapan">Sebelum H</td><td data-l="Siapa">IT</td><td data-l="Langkah">Deploy versi terbaru dari main, backup database, <code>php artisan migrate</code>, <code>php artisan view:clear</code>. Pastikan admin yang akan generate berada di grup Super Admin atau Admin.</td></tr>
+<tr><td data-l="Kapan">H−1 sore</td><td data-l="Siapa">IT</td><td data-l="Langkah">Sesudah C4 hari H−1 diverifikasi seperti biasa, jalankan pratinjau <code>php artisan kanban:generate-mode C4 per_co --date=H --shift=1</code>, lalu ulangi dengan <code>--apply</code>. Jadwal rencana C4 mulai H yang belum diverifikasi terhapus; yang sudah diverifikasi tetap.</td></tr>
+<tr><td data-l="Kapan">H−1 sebelum 07.00 H</td><td data-l="Siapa">Admin</td><td data-l="Langkah">Buka Schedule &gt; Generate Kanban, tanggal H, tab <b>Awal</b>: generate CO1 dan CO2, lalu print di Print Cutting dan Print Shikake.</td></tr>
+<tr><td data-l="Kapan">Setiap jam print</td><td data-l="Siapa">Admin</td><td data-l="Langkah">Tombol bertanda <b>Sekarang</b> menunjukkan apa yang dicetak saat ini (rakit 2 CO ke depan). Periksa qty, Generate, lalu print seperti biasa. Kanban yang belum diprint bisa dibatalkan; yang sudah diprint dikoreksi lewat Defect atau Addition.</td></tr>
+<tr><td data-l="Kapan">Setiap pagi</td><td data-l="Siapa">IT</td><td data-l="Langkah">Jalankan <code>php artisan kanban:cek-per-co</code> (memeriksa Balance Report kemarin). Kirim keluarannya bila ada baris TEMUAN.</td></tr>
+</tbody></table>
+
+<h3 style="margin-top:32px">Dicoba minimal sekali selama uji coba</h3>
+<table class="stack"><thead><tr><th>Yang dicoba</th><th>Hasil yang diharapkan</th></tr></thead><tbody>
+<tr><td data-l="Yang dicoba">Print Cutting dan Print Shikake kanban C4</td><td data-l="Hasil">Tampil di mesin, tanggal, shift, dan CO rakitnya; tiket sama seperti sebelumnya kecuali nomor issue.</td></tr>
+<tr><td data-l="Yang dicoba">Scan STO kanban C4 yang baru</td><td data-l="Hasil">Terbaca dan tersimpan; scan kanban lain tidak menimpanya.</td></tr>
+<tr><td data-l="Yang dicoba">Defect dan Addition item C4</td><td data-l="Hasil">Saldo berubah; generate berikutnya memakai saldo itu.</td></tr>
+<tr><td data-l="Yang dicoba">Balance Report C4</td><td data-l="Hasil">Kolom check 0.</td></tr>
+<tr><td data-l="Yang dicoba">Batal sebelum print, dan sesudah print</td><td data-l="Hasil">Sebelum print berhasil; sesudah print ditolak dengan arahan ke Defect atau Addition.</td></tr>
+<tr><td data-l="Yang dicoba">Login operator</td><td data-l="Hasil">Halaman terbuka tanpa kotak qty dan tombol; Generate, Batal, dan ubah qty tidak bisa.</td></tr>
+<tr><td data-l="Yang dicoba">PPC mengubah listing C4 yang belum di-generate</td><td data-l="Hasil">Saran CO menyesuaikan saat halaman dibuka. Bila qty dikurangi sesudah di-generate, saldo assy itu minus dan tampil sebagai peringatan.</td></tr>
+</tbody></table>
+<p style="margin-top:16px"><b>Selesai bila</b> tujuh hari kerja berturut-turut <code>kanban:cek-per-co</code> tanpa temuan, supervisor tidak menemukan kanban kurang atau ganda di lapangan, dan scan STO kanban baru terbaca. Sesudah itu area TOYOTA GEDUNG C (C1, C6, C7, C9, AB5) dengan langkah yang sama.</p>
+<p><b>Bila uji coba harus dihentikan:</b> <code>php artisan kanban:generate-mode C4 verifikasi --date=BESOK --shift=1 --apply</code>, lalu generate jadwal assy dan verifikasi seperti biasa mulai tanggal itu. Kanban per CO yang sudah ada tetap berlaku dan listing yang sudah di-generate tidak terjadwal dua kali.</p>
+</div></section>
+
+<section class="band" id="tanya"><div class="in">
 <h2>Sudah diputuskan (20 Des 2026)</h2>
 <table class="stack ask"><thead><tr><th>Pertanyaan</th><th>Keputusan</th><th>Akibat di rencana</th></tr></thead><tbody>
 <tr><td data-l="Pertanyaan">Halaman Print perlu filter jadwal print?</td><td data-l="Keputusan">Tidak. Print Cutting dan Print Shikake tetap seperti sekarang.</td><td data-l="Akibat">Tidak ada perubahan di halaman Print selain membaca salinan master.</td></tr>
