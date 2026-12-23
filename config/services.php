@@ -35,13 +35,4 @@ return [
         ],
     ],
 
-    // Sertifikat penanda tangan permintaan QZ Tray (print kanban). Dibuat sekali
-    // lewat `php artisan qz:generate-certificate`; sertifikat yang sama dipasang
-    // sebagai override.crt di folder QZ Tray tiap PC printer. Kalau file belum ada,
-    // QZ berjalan anonim seperti dulu (popup Allow tiap perintah print).
-    'qz' => [
-        'certificate' => env('QZ_CERTIFICATE_PATH', storage_path('app/qz/digital-certificate.txt')),
-        'private_key' => env('QZ_PRIVATE_KEY_PATH', storage_path('app/qz/private-key.pem')),
-    ],
-
 ];

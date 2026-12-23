@@ -11,7 +11,6 @@ use App\Models\MasterConveyor;
 use App\Models\MasterMachine;
 use App\Models\AssySchedule;
 use App\Services\EkanbanCircuitService;
-use App\Support\PrintBerjalan;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -58,7 +57,7 @@ class EkanbanCircuitController extends Controller
             } catch (\Exception $e) {
                 Log::error('EkanbanCircuit DataTable error: ' . $e->getMessage(), [
                     'trace' => $e->getTraceAsString(),
-                    'filters' => $request->only(['machine', 'date_start', 'date_end', 'shift', 'cutoff', 'type', 'print_status']),
+                    'filters' => $request->only(['machine', 'date', 'shift', 'cutoff', 'type', 'print_status']),
                 ]);
                 return response()->json([
                     'draw' => intval($request->input('draw', 1)),
@@ -168,16 +167,7 @@ class EkanbanCircuitController extends Controller
                 ], empty($verify['missing_groups']) ? 500 : 404);
             }
 
-            PrintBerjalan::lepas('circuit', $ids);
-
             return response()->json(['ok' => true, 'verify' => $verify]);
-        }
-
-        // Print batal sebelum ada tiket yang dikirim: layar lain boleh langsung mencetaknya.
-        if ($request->boolean('lepas')) {
-            PrintBerjalan::lepas('circuit', $ids, substr((string) $request->input('layar', ''), 0, 40));
-
-            return response()->json(['ok' => true]);
         }
 
         // Only admins may reprint a kanban that has already been printed before
@@ -201,48 +191,6 @@ class EkanbanCircuitController extends Controller
         // If check_only flag is set, this is just an authorization pre-check
         // (used by the client before running the physical QZ Tray print job)
         if ($request->boolean('check_only')) {
-            // Sejak titik ini tiket bisa keluar kapan saja, padahal status printed baru disimpan
-            // sesudahnya: unverify dan batal generate harus menunggu, dan layar lain diperingatkan.
-            // Halaman yang dibuka sebelum versi ini tidak mengirim "layar" dan tidak bisa menjawab
-            // peringatan, jadi langsung diizinkan.
-            $layar   = substr((string) $request->input('layar', ''), 0, 40);
-            $bentrok = PrintBerjalan::mulai('circuit', $ids, $layar, $layar === '' || $request->boolean('paksa'));
-            if ($bentrok) {
-                return response()->json([
-                    'ok' => false,
-                    'sedang_dicetak' => true,
-                    'message' => $bentrok['jumlah'] . ' dari ' . count($ids) . ' kanban yang dicentang sedang dicetak dari layar atau PC lain '
-                        . 'sejak pukul ' . $bentrok['sejak'] . ' (atau terputus di sana). Kalau dicetak juga dari sini, tiketnya bisa keluar dua kali.',
-                ], 409);
-            }
-
-            // Jadwalnya disusun ulang sesudah daftar dimuat: tiketnya tidak akan ada di hasil cetak,
-            // sedangkan status seluruh batch gagal tersimpan. Ditolak sebelum ada yang dicetak.
-            $cek    = $this->ekanbanCircuitService->verifyPrinted($ids);
-            $hilang = $cek['missing_groups'];
-            if ($hilang) {
-                PrintBerjalan::lepas('circuit', $ids, $layar);
-
-                return response()->json([
-                    'ok' => false,
-                    'muat_ulang' => true,
-                    'message' => count($hilang) . ' dari ' . count($ids) . ' kanban yang dicentang sudah tidak ada karena jadwalnya disusun ulang. '
-                        . 'Belum ada yang dicetak. Daftar dimuat ulang; centang lagi lalu print.',
-                ], 409);
-            }
-
-            // Layar lain bisa selesai mencetaknya sesudah pemeriksaan pertama di atas.
-            if (!Auth::user()->isAdmin() && $cek['unprinted_rows'] < $cek['rows']) {
-                PrintBerjalan::lepas('circuit', $ids, $layar);
-
-                return response()->json([
-                    'ok' => false,
-                    'muat_ulang' => true,
-                    'message' => 'Sebagian kanban yang dicentang baru saja selesai dicetak dari layar lain. Belum ada yang dicetak dari sini. '
-                        . 'Daftar dimuat ulang; centang lagi lalu print.',
-                ], 409);
-            }
-
             return response()->json(['ok' => true]);
         }
 
@@ -251,7 +199,7 @@ class EkanbanCircuitController extends Controller
         // tombol "Preview"-nya jadi mengubah kanban menjadi printed tanpa kertas.
         // Status printed sekarang hanya disimpan lewat mark_only (sesudah tiket
         // terkirim ke printer) atau tombol "Tandai Sudah Print". Tiket diambil
-        // lewat print-preview, yang tidak mengubah apa pun.
+        // lewat GET print-preview, yang tidak mengubah apa pun.
         Log::warning('EkanbanCircuit print ditolak: permintaan tanpa check_only/mark_only', [
             'group_ids' => $ids,
             'user_id' => Auth::id(),
@@ -333,9 +281,9 @@ class EkanbanCircuitController extends Controller
     private function generateCircuitCuttingBarcodes($circuit)
     {
         BarcodeHelper::generateCircuitBarcodes($circuit, 'barcode_kanban', 'cct_no', 'barcode_mesin', 'cct_code');
-        // qrcode_shikake unik per kanban -> data URI tanpa file (lihat generateQRCodeInline)
+        // Generate QR code for qrcode_shikake
         if (!empty($circuit->qrcode_shikake)) {
-            $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_shikake);
+            $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_shikake, 'circuit');
         }
     }
 
@@ -367,7 +315,7 @@ class EkanbanCircuitController extends Controller
         }
 
         if (!empty($circuit->barcode_kanban)) {
-            $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
+            $circuit->qr_code_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_kanban, 'circuit');
         }
 
         if (!empty($circuit->qrcode_drawing)) {
@@ -390,7 +338,7 @@ class EkanbanCircuitController extends Controller
     private function generateKanbanQr($circuit)
     {
         if (!empty($circuit->barcode_kanban)) {
-            $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
+            $circuit->qr_code_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_kanban, 'circuit');
         }
     }
 
@@ -458,9 +406,9 @@ class EkanbanCircuitController extends Controller
      */
     private function generateCircuitTwistBarcodes($circuit)
     {
-        // QR code for barcode_kanban (bottom-left) - unik per kanban, data URI tanpa file
+        // QR code for barcode_kanban (bottom-left)
         if (!empty($circuit->barcode_kanban)) {
-            $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
+            $circuit->qr_code_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_kanban, 'circuit');
         }
 
         // Linear barcodes (Code 39) - tinggi dibatasi oleh tinggi cell rowspan=2 di
@@ -480,9 +428,8 @@ class EkanbanCircuitController extends Controller
         }
 
         // QR code for qrcode_shikake (generated, same format as barcode_kanban but with shikake_code)
-        // - unik per kanban, data URI tanpa file
         if (!empty($circuit->qrcode_shikake)) {
-            $circuit->qr_qrcode_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_shikake);
+            $circuit->qr_qrcode_shikake_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_shikake, 'circuit');
         }
 
         // Linear barcode for barcode_process (section A/B right side)

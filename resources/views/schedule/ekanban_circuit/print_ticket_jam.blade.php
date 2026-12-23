@@ -254,7 +254,7 @@
     $jamTitle = trim('E-KANBAN CUTTING JAM TWIST ' . ($circuit->carline_name ?: $circuit->carline));
     $goldStyle = 'background-color:#000;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;';
 @endphp
-<div class="ticket jam-print-wrapper" data-group-id="{{ $circuit->assy_schedule_id }}-{{ $circuit->circuit_id }}" data-orientation="landscape">
+<div class="ticket jam-print-wrapper" data-orientation="landscape">
     <div class="ticket-jam-print">
         <table>
             {{-- colgroup = lebar minimum; kolom melebar sendiri bila isinya lebih panjang --}}

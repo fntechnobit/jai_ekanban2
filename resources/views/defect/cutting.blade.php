@@ -748,31 +748,6 @@ $(function () {
             if (!date) { $('#import_sto_defect_date_error').text('Date is required.'); return; }
             if (!shift) { $('#import_sto_shift_error').text('Shift is required.'); return; }
 
-        // File yang sama disimpan dua kali menggandakan qty-nya.
-        if (previewData.berulang) {
-            var ulang = previewData.berulang;
-            var belum = previewData.matched.filter(function (row) { return !row.sudah; });
-            Swal.fire({
-                icon: 'warning',
-                title: 'File ini sudah pernah di-import',
-                html: '<strong>' + ulang.jumlah + ' dari ' + ulang.total + ' baris</strong> di file ini sudah disimpan untuk conveyor ini pada '
-                    + '<strong>' + ulang.waktu + '</strong>.<br><br>Kalau di-import lagi, qty yang sama akan mengurangi balance <strong>dua kali</strong>.',
-                showDenyButton: belum.length > 0,
-                denyButtonText: 'Hanya ' + belum.length + ' baris yang belum',
-                denyButtonColor: '#0d6efd',
-                showCancelButton: true,
-                confirmButtonText: 'Import semua lagi',
-                cancelButtonText: 'Batal',
-                focusCancel: true
-            }).then(function (r) {
-                if (r.isDenied) previewData.matched = belum;
-                else if (!r.isConfirmed) return;
-                previewData.berulang = null;
-                $('#btn-sto-confirm').trigger('click');
-            });
-            return;
-        }
-
             var conveyorId = $('#import_sto_conveyor_id').val();
             var items = previewData.matched;
             var total = items.length;

@@ -6,7 +6,6 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\View;
 use App\Models\Menu;
 use App\Models\GroupMenuAccess;
-use App\Models\MasterConveyor;
 use App\Services\Listing\ApiListingSource;
 use App\Services\Listing\DbListingSource;
 use App\Services\Listing\ListingSourceInterface;
@@ -56,10 +55,6 @@ class AppServiceProvider extends ServiceProvider
             ->pluck('menu_id')
             ->toArray();
 
-        if ($this->semuaConveyorPerCo()) {
-            $accessibleMenuIds = array_diff($accessibleMenuIds, Menu::where('code', 'schedule_verification')->pluck('id')->all());
-        }
-
         // Get parent menus
         return Menu::with([
                 'children' => function ($query) use ($accessibleMenuIds) {
@@ -76,22 +71,5 @@ class AppServiceProvider extends ServiceProvider
             ->whereIn('id', $accessibleMenuIds)
             ->orderBy('order')
             ->get();
-    }
-
-    /**
-     * Semua conveyor aktif sudah memakai Generate Kanban per CO, jadi menu Schedule Verification
-     * tidak ada gunanya lagi. Hanya menunya yang disembunyikan: hak akses dan halamannya tetap,
-     * dan menunya kembali sendiri bila satu conveyor dikembalikan ke verifikasi. Area user sengaja
-     * diabaikan supaya semua orang melihat menu yang sama.
-     *
-     * Conveyor tanpa kapasitas tidak dihitung: tidak bisa dijadwalkan (MasterConveyor::isSchedulable),
-     * jadi modenya tidak pernah dipindah dan menunya tidak akan pernah hilang.
-     */
-    private function semuaConveyorPerCo(): bool
-    {
-        $aktif = MasterConveyor::withoutGlobalScope('restrictedByArea')->where('is_active', 1)->where('capacity', '>', 0);
-
-        return (clone $aktif)->where('generate_mode', MasterConveyor::MODE_PER_CO)->exists()
-            && !(clone $aktif)->where('generate_mode', '!=', MasterConveyor::MODE_PER_CO)->exists();
     }
 }

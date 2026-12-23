@@ -65,37 +65,50 @@ class BalanceIntegrityService
         $s = self::SKEMA[$type] ?? throw new \InvalidArgumentException("Tipe tidak dikenal: {$type}");
         $key = $s['key'];
 
-        $awal = $this->titikAwalSql($type);
+        // Titik awal perbandingan adalah baris ledger PERTAMA tiap item: nilai
+        // `sisa_before`-nya diperlakukan sebagai saldo pembuka yang sudah benar.
+        // Mutasi yang dicatat sebelum `sisa_before` itu diambil (updated_at baris
+        // tsb — record() memakai updateOrCreate) sudah terkandung di dalamnya,
+        // jadi tidak dihitung lagi.
+        $awal = "(SELECT l.conveyor_id, l.master_id, l.schedule_date AS tgl_awal, l.sisa_before AS saldo_awal,
+                         l.updated_at AS dicatat_awal
+                  FROM kanban_generation_log l
+                  JOIN (SELECT conveyor_id, master_id, MIN(CONCAT(schedule_date, '-', LPAD(shift,2,'0'))) AS k
+                        FROM kanban_generation_log WHERE item_type = '{$type}'
+                        GROUP BY conveyor_id, master_id) m
+                    ON m.conveyor_id = l.conveyor_id AND m.master_id = l.master_id
+                   AND m.k = CONCAT(l.schedule_date, '-', LPAD(l.shift,2,'0'))
+                  WHERE l.item_type = '{$type}')";
 
         $filter = $conveyorId ? ' AND b.conveyor_id = ' . (int) $conveyorId : '';
 
-        // Mutasi dijumlah per item lewat subquery berkorelasi (index conveyor/master), BUKAN
-        // derived table ber-GROUP BY yang di-join ke titik awal: dengan statistik tabel
-        // tertentu MariaDB memilih rencana LATERAL DERIVED (split materialization) untuk
-        // derived table itu, dan hasilnya salah. Di salinan produksi 22-12-2026 addition
-        // ribuan item terbaca 0 (4.281 item "menyimpang", seharusnya 1.657) dan 5x lebih
-        // lambat; data yang sama dengan statistik lain memberi hasil benar.
-        //
-        // Index ledger ditetapkan: sesudah arsip menghapus sebagian besar ledger, statistiknya berbunyi
-        // "0 baris" dan MariaDB memindai seluruh ledger untuk setiap item (di atas 5 menit).
-        $rows = $this->tanpaSplit(fn () => DB::select("
+        $rows = DB::select("
             SELECT b.conveyor_id, mc.conveyor, b.{$key} AS master_id, b.sisa AS tersimpan,
                    aw.saldo_awal, aw.tgl_awal,
-                   COALESCE((SELECT SUM(g.delta) FROM kanban_generation_log g FORCE INDEX (idx_generation_group)
-                             WHERE g.conveyor_id = b.conveyor_id AND g.item_type = '{$type}'
-                               AND g.master_id = b.{$key}), 0) AS dari_generate,
-                   COALESCE((SELECT SUM(x.qty_addition) FROM {$s['addition']} x
-                             WHERE x.conveyor_id = b.conveyor_id AND x.{$key} = b.{$key}
-                               AND x.created_at > aw.dicatat_awal), 0) AS dari_addition,
-                   COALESCE((SELECT SUM(x.qty_defect) FROM {$s['defect']} x
-                             WHERE x.conveyor_id = b.conveyor_id AND x.{$key} = b.{$key}
-                               AND x.created_at > aw.dicatat_awal), 0) AS dari_defect
+                   COALESCE(g.d, 0)  AS dari_generate,
+                   COALESCE(ad.a, 0) AS dari_addition,
+                   COALESCE(df.f, 0) AS dari_defect
             FROM {$s['balance']} b
             JOIN master_conveyor mc ON mc.id = b.conveyor_id
             LEFT JOIN {$awal} aw ON aw.conveyor_id = b.conveyor_id AND aw.master_id = b.{$key}
+            LEFT JOIN (SELECT conveyor_id, master_id, SUM(delta) AS d FROM kanban_generation_log
+                       WHERE item_type = '{$type}' GROUP BY conveyor_id, master_id) g
+                   ON g.conveyor_id = b.conveyor_id AND g.master_id = b.{$key}
+            LEFT JOIN (SELECT x.conveyor_id, x.{$key} AS mid, SUM(x.qty_addition) AS a
+                       FROM {$s['addition']} x
+                       JOIN {$awal} w ON w.conveyor_id = x.conveyor_id AND w.master_id = x.{$key}
+                       WHERE x.created_at > w.dicatat_awal
+                       GROUP BY x.conveyor_id, x.{$key}) ad
+                   ON ad.conveyor_id = b.conveyor_id AND ad.mid = b.{$key}
+            LEFT JOIN (SELECT x.conveyor_id, x.{$key} AS mid, SUM(x.qty_defect) AS f
+                       FROM {$s['defect']} x
+                       JOIN {$awal} w ON w.conveyor_id = x.conveyor_id AND w.master_id = x.{$key}
+                       WHERE x.created_at > w.dicatat_awal
+                       GROUP BY x.conveyor_id, x.{$key}) df
+                   ON df.conveyor_id = b.conveyor_id AND df.mid = b.{$key}
             WHERE 1 = 1 {$filter}
             ORDER BY mc.conveyor, b.{$key}
-        "));
+        ");
 
         $baris = [];
         $menyimpang = 0;
@@ -165,16 +178,14 @@ class BalanceIntegrityService
 
         $rows = DB::select("
             SELECT * FROM (
-                SELECT x.*,
-                       LAG(x.sisa_after)    OVER w AS after_sebelumnya,
-                       LAG(x.schedule_date) OVER w AS tgl_sebelumnya
-                FROM (SELECT g.conveyor_id, mc.conveyor, g.master_id, g.schedule_date, g.shift,
-                             g.cutoff, g.generation_id, g.sisa_before, g.sisa_after,
-                             " . self::kunciUrut('g.') . " AS urut
-                      FROM kanban_generation_log g
-                      JOIN master_conveyor mc ON mc.id = g.conveyor_id
-                      WHERE g.item_type = ? {$filter}) x
-                WINDOW w AS (PARTITION BY x.conveyor_id, x.master_id ORDER BY x.urut)
+                SELECT g.conveyor_id, mc.conveyor, g.master_id, g.schedule_date, g.shift,
+                       g.sisa_before, g.sisa_after,
+                       LAG(g.sisa_after)    OVER w AS after_sebelumnya,
+                       LAG(g.schedule_date) OVER w AS tgl_sebelumnya
+                FROM kanban_generation_log g
+                JOIN master_conveyor mc ON mc.id = g.conveyor_id
+                WHERE g.item_type = ? {$filter}
+                WINDOW w AS (PARTITION BY g.conveyor_id, g.master_id ORDER BY g.schedule_date, g.shift)
             ) t
             WHERE after_sebelumnya IS NOT NULL AND sisa_before <> after_sebelumnya
             ORDER BY schedule_date DESC, conveyor, master_id
@@ -184,189 +195,48 @@ class BalanceIntegrityService
         return array_map(fn ($r) => (array) $r, $rows);
     }
 
-    /**
-     * Titik awal perbandingan per item (subquery: conveyor_id, master_id, tgl_awal,
-     * saldo_awal, dicatat_awal).
-     *
-     * Biasanya baris ledger PERTAMA tiap item: `sisa_before`-nya diperlakukan sebagai saldo
-     * pembuka yang sudah benar. Mutasi yang dicatat sebelum `sisa_before` itu diambil
-     * (updated_at baris tsb — record() memakai updateOrCreate) sudah terkandung di dalamnya,
-     * jadi tidak dihitung lagi.
-     *
-     * Sesudah arsip 1 bulan, item yang ledger lamanya diarsip memakai saldo_pembuka_arsip:
-     * titik awal asalnya ditambah semua mutasi yang diarsip (ArsipService). Baris ledger
-     * pertama yang tersisa tidak bisa dipakai, karena ledger bisa dibuat tidak berurutan
-     * (jadwal 1 Des di-generate ulang 7 Des sesudah jadwal 7 Des di-generate 4 Des).
-     */
-    public function titikAwalSql(string $type): string
-    {
-        $ledger = "SELECT l.conveyor_id, l.master_id, l.schedule_date AS tgl_awal, l.sisa_before AS saldo_awal,
-                         l.updated_at AS dicatat_awal
-                  FROM kanban_generation_log l
-                  JOIN (SELECT conveyor_id, master_id, MIN(" . self::kunciUrut('') . ") AS k
-                        FROM kanban_generation_log WHERE item_type = '{$type}'
-                        GROUP BY conveyor_id, master_id) m
-                    ON m.conveyor_id = l.conveyor_id AND m.master_id = l.master_id
-                   AND m.k = " . self::kunciUrut('l.') . "
-                  WHERE l.item_type = '{$type}'";
-
-        if (!self::adaPembuka()) {
-            return "({$ledger})";
-        }
-
-        return "(SELECT p.conveyor_id, p.master_id, p.tgl_awal, p.saldo_awal, p.dicatat_awal
-                 FROM saldo_pembuka_arsip p WHERE p.item_type = '{$type}'
-                 UNION ALL
-                 {$ledger}
-                   AND NOT EXISTS (SELECT 1 FROM saldo_pembuka_arsip p
-                                   WHERE p.item_type = '{$type}' AND p.conveyor_id = l.conveyor_id AND p.master_id = l.master_id))";
-    }
-
-    /**
-     * Jalankan query yang memakai titikAwalSql() dengan split materialization MariaDB
-     * dimatikan di sesi ini, lalu dikembalikan. Titik awal memuat derived table ber-GROUP BY
-     * yang di-join lagi; rencana LATERAL DERIVED untuk bentuk seperti itu pernah memberi hasil
-     * salah (lihat check()), dan rencana mana yang dipakai bergantung pada statistik tabel.
-     * Saldo pembuka arsip disimpan permanen, jadi tidak boleh bergantung pada pilihan itu.
-     *
-     * @template T
-     * @param  callable(): T  $query
-     * @return T
-     */
-    public function tanpaSplit(callable $query): mixed
-    {
-        $aktif = str_contains((string) (DB::selectOne('SELECT @@SESSION.optimizer_switch AS s')->s ?? ''), 'split_materialized=on');
-        if (!$aktif) {
-            return $query();
-        }
-
-        DB::statement("SET SESSION optimizer_switch = 'split_materialized=off'");
-        try {
-            return $query();
-        } finally {
-            DB::statement("SET SESSION optimizer_switch = 'split_materialized=on'");
-        }
-    }
-
-    /** Tabel saldo_pembuka_arsip ada (migration arsip sudah dijalankan). */
-    private static function adaPembuka(): bool
-    {
-        static $ada = null;
-
-        return $ada ??= \Illuminate\Support\Facades\Schema::hasTable('saldo_pembuka_arsip');
-    }
-
-    /**
-     * Urutan carry-over ledger satu item.
-     *
-     * Verifikasi lama: satu baris per shift, urut tanggal lalu shift. Generate per CO:
-     * beberapa baris per shift, urut id karena sisa lot berpindah menurut urutan klik
-     * generate, bukan urutan CO rakit (generate sebagian, batal, assy ditarik maju).
-     * Baris generate per CO selalu sesudah baris verifikasi conveyor yang sama.
-     */
-    private static function kunciUrut(string $p): string
-    {
-        // Dalam bentuk teks supaya bisa dipakai di MIN(). Di carryOverBreaks kunci ini
-        // dihitung di subquery dulu: MariaDB menolak ekspresi di ORDER BY window bila
-        // query itu juga memakai JOIN dan ORDER BY luar (error 1140).
-        return "IF({$p}generation_id IS NULL, "
-            . "CONCAT('0-', {$p}schedule_date, '-', LPAD({$p}shift, 2, '0'), '-', LPAD({$p}id, 12, '0')), "
-            . "CONCAT('1-', LPAD({$p}id, 12, '0')))";
-    }
-
-    /**
-     * Barcode yang dipakai lebih dari satu kali oleh circuit atau shikake yang SAMA — tanda nomor urut
-     * pernah di-reset. Barcode yang sama di conveyor atau store lain bukan masalah: formatnya
-     * (KanbanBarcode, mengikuti aplikasi STO) memang tidak memuat keduanya.
-     */
+    /** Barcode kanban yang dipakai lebih dari satu kali — tanda nomor urut pernah di-reset. */
     public function duplicateBarcodes(string $type, int $limit = 20): array
     {
         $s = self::SKEMA[$type] ?? throw new \InvalidArgumentException("Tipe tidak dikenal: {$type}");
 
-        // Barcode kembar dicari lewat index-nya dulu, baru dipisah per master. Mengelompokkan seluruh
-        // tabel per barcode + master mengurutkan semua kanban di disk (1,5 juta baris: 2 x 30 detik).
-        $rows = $this->tanpaSplit(fn () => DB::select("
-            SELECT x.*, COUNT(*) OVER () AS total
-            FROM (SELECT k.barcode_kanban, COUNT(*) AS jumlah, MIN(k.release_date) AS pertama, MAX(k.release_date) AS terakhir
-                  FROM (SELECT barcode_kanban FROM {$s['kanban']} GROUP BY barcode_kanban HAVING COUNT(*) > 1) d
-                  STRAIGHT_JOIN {$s['kanban']} k ON k.barcode_kanban = d.barcode_kanban
-                  GROUP BY k.barcode_kanban, k.{$s['key']}
-                  HAVING COUNT(*) > 1) x
-            ORDER BY x.jumlah DESC
-            LIMIT " . (int) $limit));
+        $rows = DB::table($s['kanban'])
+            ->select('barcode_kanban', DB::raw('COUNT(*) AS jumlah'), DB::raw('MIN(release_date) AS pertama'), DB::raw('MAX(release_date) AS terakhir'))
+            ->groupBy('barcode_kanban')
+            ->havingRaw('COUNT(*) > 1')
+            ->orderByDesc('jumlah')
+            ->limit($limit)
+            ->get();
 
-        return [
-            'total'  => (int) ($rows[0]->total ?? 0),
-            'contoh' => array_map(fn ($r) => array_diff_key((array) $r, ['total' => 0]), $rows),
-        ];
+        $total = DB::table(DB::raw("(SELECT barcode_kanban FROM {$s['kanban']} GROUP BY barcode_kanban HAVING COUNT(*) > 1) x"))
+            ->count();
+
+        return ['total' => $total, 'contoh' => $rows->map(fn ($r) => (array) $r)->all()];
     }
 
     /**
-     * Selaraskan saldo tersimpan ke hasil penjumlahan mutasinya. Nomor urut tidak disentuh.
+     * Selaraskan saldo tersimpan ke hasil penjumlahan mutasi.
      *
-     * Item yang titik awalnya diragukan (titikAwalRagu) dilewati: hitungannya sendiri yang keliru.
-     * Conveyor dikunci selama perbaikan, jadi verifikasi, addition, dan defect menunggu.
+     * Dipakai sesudah penyebab penyimpangan diketahui dan diperbaiki. Tidak
+     * menyentuh `last_nomor_urut` — menurunkannya akan membuat barcode kanban
+     * bertabrakan dengan yang sudah tercetak.
      *
-     * @param  bool  $hanyaLebih  hanya turunkan saldo yang lebih besar dari mutasinya (stok semu yang
-     *                            membuat kanban dicetak kurang); saldo tidak pernah dinaikkan
-     * @return array{diperbaiki:int, selisih_total:int, diragukan:int}
+     * @return array{diperbaiki: int, selisih_total: int}
      */
-    public function repair(string $type, ?int $conveyorId = null, bool $hanyaLebih = false): array
+    public function repair(string $type, ?int $conveyorId = null): array
     {
         $s = self::SKEMA[$type];
+        $hasil = $this->check($type, $conveyorId);
 
-        return DB::transaction(function () use ($type, $s, $conveyorId, $hanyaLebih) {
-            DB::table('master_conveyor')->when($conveyorId, fn ($q) => $q->where('id', $conveyorId))->orderBy('id')->lockForUpdate()->pluck('id');
-
-            $ragu   = $this->titikAwalRagu($type, $conveyorId);
-            $sesuai = array_filter($this->check($type, $conveyorId)['baris'], fn ($b) => !$hanyaLebih || $b['selisih'] > 0);
-            $baris  = array_filter($sesuai, fn ($b) => !isset($ragu["{$b['conveyor_id']}|{$b['master_id']}"]));
-
-            foreach ($baris as $b) {
+        DB::transaction(function () use ($hasil, $s) {
+            foreach ($hasil['baris'] as $b) {
                 DB::table($s['balance'])
                     ->where('conveyor_id', $b['conveyor_id'])
                     ->where($s['key'], $b['master_id'])
                     ->update(['sisa' => $b['seharusnya'], 'updated_at' => now()]);
             }
-
-            return [
-                'diperbaiki'    => count($baris),
-                'selisih_total' => (int) array_sum(array_column($baris, 'selisih')),
-                'diragukan'     => count($sesuai) - count($baris),
-            ];
         });
-    }
 
-    /**
-     * Item yang baris ledger pertamanya (menurut tanggal jadwal) dibuat SESUDAH baris lain: tanggal
-     * awal diverifikasi belakangan. sisa_before-nya sudah memuat mutasi tanggal sesudahnya, sehingga
-     * mutasi itu terhitung dua kali dan item ini tampak menyimpang padahal saldonya benar.
-     *
-     * @return array<string, true>  kunci "conveyor_id|master_id"
-     */
-    public function titikAwalRagu(string $type, ?int $conveyorId = null): array
-    {
-        $filter = $conveyorId ? ' AND conveyor_id = ' . (int) $conveyorId : '';
-        $rows = $this->tanpaSplit(fn () => DB::select("
-            SELECT l.conveyor_id, l.master_id
-            FROM kanban_generation_log l
-            JOIN (SELECT conveyor_id, master_id, MIN(" . self::kunciUrut('') . ") AS k, MIN(id) AS paling_awal
-                  FROM kanban_generation_log WHERE item_type = '{$type}'{$filter}
-                  GROUP BY conveyor_id, master_id) m
-              ON m.conveyor_id = l.conveyor_id AND m.master_id = l.master_id AND m.k = " . self::kunciUrut('l.') . "
-            WHERE l.item_type = '{$type}' AND l.id <> m.paling_awal
-              AND NOT EXISTS (SELECT 1 FROM saldo_pembuka_arsip p
-                              WHERE p.item_type = l.item_type AND p.conveyor_id = l.conveyor_id AND p.master_id = l.master_id)
-            UNION ALL
-            SELECT conveyor_id, master_id FROM saldo_pembuka_arsip
-            WHERE item_type = '{$type}' AND titik_ragu = 1{$filter}
-        "));
-
-        $hasil = [];
-        foreach ($rows as $r) {
-            $hasil["{$r->conveyor_id}|{$r->master_id}"] = true;
-        }
-
-        return $hasil;
+        return ['diperbaiki' => $hasil['menyimpang'], 'selisih_total' => $hasil['selisih_total']];
     }
 }

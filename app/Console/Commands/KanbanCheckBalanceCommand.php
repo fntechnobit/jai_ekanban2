@@ -2,10 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Models\MasterConveyor;
 use App\Services\BalanceIntegrityService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Kroscek keutuhan saldo kanban.
@@ -18,9 +16,8 @@ class KanbanCheckBalanceCommand extends Command
 {
     protected $signature = 'kanban:check-balance
                             {--type=all : circuit, shikake, atau all}
-                            {--conveyor= : Batasi ke satu conveyor (nama atau id)}
+                            {--conveyor= : Batasi ke satu conveyor_id}
                             {--fix : Selaraskan saldo tersimpan ke hasil penjumlahan mutasi}
-                            {--lebih : Dengan --fix: hanya turunkan saldo yang lebih besar dari mutasinya (stok semu), tidak pernah menaikkan}
                             {--breaks : Tampilkan titik putus carry-over}
                             {--limit=15 : Jumlah baris contoh yang ditampilkan}';
 
@@ -29,16 +26,7 @@ class KanbanCheckBalanceCommand extends Command
     public function handle(BalanceIntegrityService $pemeriksa): int
     {
         $types = $this->option('type') === 'all' ? ['circuit', 'shikake'] : [$this->option('type')];
-        $conveyorId = null;
-        if ($cari = trim((string) $this->option('conveyor'))) {
-            $conveyorId = MasterConveyor::withoutGlobalScope('restrictedByArea')
-                ->where(ctype_digit($cari) ? 'id' : 'conveyor', $cari)->value('id');
-            if (!$conveyorId) {
-                $this->error("Conveyor tidak ditemukan: {$cari}");
-
-                return self::FAILURE;
-            }
-        }
+        $conveyorId = $this->option('conveyor') ? (int) $this->option('conveyor') : null;
         $limit = (int) $this->option('limit');
         $adaMasalah = false;
 
@@ -66,37 +54,19 @@ class KanbanCheckBalanceCommand extends Command
 
             if ($hasil['menyimpang'] > 0) {
                 $adaMasalah = true;
-                $ragu  = $pemeriksa->titikAwalRagu($type, $conveyorId);
-                $baris = collect($hasil['baris'])
-                    ->map(fn ($b) => $b + ['ragu' => isset($ragu["{$b['conveyor_id']}|{$b['master_id']}"])])
-                    ->sortBy(fn ($b) => [$b['ragu'], -abs($b['selisih'])])
-                    ->values();
-                $nRagu = $baris->where('ragu', true)->count();
-                $lebih = $baris->filter(fn ($b) => $b['selisih'] > 0 && !$b['ragu']);
-
-                if ($nRagu) {
-                    $this->line("  <fg=gray>{$nRagu} item diragukan: tanggal pertamanya diverifikasi belakangan, jadi hitungan ini yang bisa keliru. Tidak diubah oleh --fix.</>");
-                }
-                if ($lebih->isNotEmpty()) {
-                    $this->line(sprintf('  Stok semu (saldo lebih besar dari mutasinya, kanban dicetak kurang): %d item, %+d unit. Koreksi dengan --fix --lebih.',
-                        $lebih->count(), $lebih->sum('selisih')));
-                }
-
-                $tampil = $baris->take($limit);
-                $nama   = $this->namaItem($type, $tampil->pluck('master_id')->all());
 
                 $this->newLine();
                 $this->table(
-                    ['Conveyor', $type === 'circuit' ? 'CCT No / Code' : 'Shikake', 'Sejak', 'Tersimpan', 'Seharusnya', 'Selisih', 'Generate', 'Addition', 'Defect', ''],
-                    $tampil->map(fn ($b) => [
-                        $b['conveyor'], $nama[$b['master_id']] ?? "id {$b['master_id']}", $b['sejak'],
+                    ['Conveyor', 'Master', 'Sejak', 'Saldo awal', 'Tersimpan', 'Seharusnya', 'Selisih', 'Generate', 'Addition', 'Defect'],
+                    array_map(fn ($b) => [
+                        $b['conveyor'], $b['master_id'], $b['sejak'], $b['saldo_awal'],
                         $b['tersimpan'], $b['seharusnya'], sprintf('%+d', $b['selisih']),
-                        $b['dari_generate'], $b['dari_addition'], $b['dari_defect'], $b['ragu'] ? 'diragukan' : '',
-                    ])->all()
+                        $b['dari_generate'], $b['dari_addition'], $b['dari_defect'],
+                    ], array_slice($hasil['baris'], 0, $limit))
                 );
 
-                if ($baris->count() > $limit) {
-                    $this->line('  ... dan ' . ($baris->count() - $limit) . ' item lain, selisihnya lebih kecil atau diragukan (--limit=' . $baris->count() . ' untuk semua).');
+                if (count($hasil['baris']) > $limit) {
+                    $this->line('  ... dan ' . (count($hasil['baris']) - $limit) . ' item lain.');
                 }
             } else {
                 $this->line('  <fg=green>Saldo cocok dengan catatan mutasinya.</>');
@@ -134,13 +104,12 @@ class KanbanCheckBalanceCommand extends Command
             }
 
             if ($this->option('fix')) {
-                $perbaikan = $pemeriksa->repair($type, $conveyorId, (bool) $this->option('lebih'));
+                $perbaikan = $pemeriksa->repair($type, $conveyorId);
                 $this->newLine();
                 $this->info(sprintf(
-                    '  Diselaraskan: %d item (%+d unit), dilewati karena diragukan: %d item. Nomor urut TIDAK disentuh.',
+                    '  Diselaraskan: %d item (%+d unit). Nomor urut TIDAK disentuh.',
                     $perbaikan['diperbaiki'],
-                    -1 * $perbaikan['selisih_total'],
-                    $perbaikan['diragukan']
+                    $perbaikan['selisih_total']
                 ));
             }
         }
@@ -153,22 +122,5 @@ class KanbanCheckBalanceCommand extends Command
         }
 
         return self::SUCCESS;
-    }
-
-    /**
-     * Nama yang tertulis di kanban, supaya barangnya bisa dicari untuk dihitung.
-     *
-     * @param  array<int, int>  $ids
-     * @return array<int, string>  master id => nama
-     */
-    private function namaItem(string $type, array $ids): array
-    {
-        if ($type === 'circuit') {
-            return DB::table('master_circuit')->whereIn('id', $ids)->get(['id', 'cct_no', 'cct_code', 'machine'])
-                ->mapWithKeys(fn ($m) => [$m->id => trim("{$m->cct_no} / {$m->cct_code}", ' /') . ($m->machine ? " ({$m->machine})" : '')])->all();
-        }
-
-        return DB::table('master_shikake')->whereIn('id', $ids)->get(['id', 'process', 'machine', 'sequence'])
-            ->mapWithKeys(fn ($m) => [$m->id => "{$m->process} {$m->machine} no. {$m->sequence}"])->all();
     }
 }

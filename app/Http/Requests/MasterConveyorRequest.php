@@ -3,7 +3,6 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class MasterConveyorRequest extends FormRequest
 {
@@ -23,16 +22,9 @@ class MasterConveyorRequest extends FormRequest
     public function rules(): array
     {
         return [
-            // Nama conveyor milik e-Kanban (unik di antara conveyor yang belum dihapus)
-            // dan status aktif diatur di sini. Kapasitas tetap milik SIREP dan hanya
-            // ditulis oleh Sync Conveyor SIREP.
-            'conveyor' => [
-                'required', 'string', 'max:255',
-                Rule::unique('master_conveyor', 'conveyor')
-                    ->ignore($this->route('master_conveyor'))
-                    ->whereNull('deleted_at'),
-            ],
-            'is_active' => ['required', 'boolean'],
+            // Nama conveyor, kapasitas, dan status aktif seluruhnya milik SIREP —
+            // tidak ada satu pun yang boleh diubah dari sini. Yang tersisa hanyalah
+            // parameter lokal yang tidak dikirim API, termasuk shift mulai.
             'master_area_id' => ['nullable', 'exists:master_area,id'],
             'sirep_conveyor_code' => ['nullable', 'string', 'max:50'],
             'pallet_qty' => ['nullable', 'integer', 'min:1'],
@@ -42,25 +34,14 @@ class MasterConveyorRequest extends FormRequest
         ];
     }
 
-    /** Nama dibersihkan dari spasi di tepi sebelum diperiksa keunikannya. */
-    protected function prepareForValidation(): void
-    {
-        $this->merge([
-            'conveyor' => trim((string) $this->input('conveyor')),
-            'sirep_conveyor_code' => $this->filled('sirep_conveyor_code') ? trim((string) $this->input('sirep_conveyor_code')) : null,
-        ]);
-    }
-
     /**
      * Get custom attributes for validator errors.
      */
     public function attributes(): array
     {
         return [
-            'conveyor' => 'Conveyor',
-            'is_active' => 'Status',
             'master_area_id' => 'Area',
-            'sirep_conveyor_code' => 'Nama di SIREP',
+            'sirep_conveyor_code' => 'Kode Conveyor SIREP',
             'pallet_qty' => 'Pallet Qty',
             'shift_start' => 'Mulai Shift',
             'family_ids' => 'Family',

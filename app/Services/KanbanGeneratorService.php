@@ -9,7 +9,6 @@ use App\Models\AssyScheduleCircuit;
 use App\Models\AssyScheduleShikake;
 use App\Models\KanbanBalanceCircuit;
 use App\Models\KanbanBalanceShikake;
-use App\Models\KanbanGeneration;
 use App\Models\KanbanGenerationLog;
 use App\Models\MasterAssy;
 use App\Models\MasterCircuit;
@@ -41,11 +40,9 @@ class KanbanGeneratorService
 
         // Get all schedules for this conveyor, date, and shift ordered by cutoff, lalu seq
         // SIREP — urutan ini yang menentukan nomor issue dan nomor urut kanban.
-        // Baris dari Generate Kanban per CO (generation_id terisi) bukan milik jalur ini.
         $schedules = AssySchedule::where('conveyor_id', $conveyorId)
             ->whereDate('schedule', $date)
             ->where('shift', $shift)
-            ->whereNull('generation_id')
             ->orderBy('cutoff')
             ->orderBy('seq')
             ->orderBy('listing_id')
@@ -70,8 +67,7 @@ class KanbanGeneratorService
         try {
             DB::beginTransaction();
 
-            // Reverse balance contributions from old kanbans BEFORE clearing them.
-            // Kekurangan (sisa negatif) dibawa ke generate di bawah ini.
+            // Reverse balance contributions from old kanbans BEFORE clearing them
             $this->reverseBalanceForScheduleGroup($conveyorId, $date, $shift);
 
             // Clear existing kanban data for this schedule group
@@ -112,38 +108,6 @@ class KanbanGeneratorService
     }
 
     /**
-     * Buat kanban untuk satu Generate Kanban per CO.
-     *
-     * Hanya menambah: kanban yang sudah ada tidak dibalik dan tidak dihapus. Kebutuhan
-     * per item diambil dari baris assy_schedule generate ini saja, mulai dari sisa lot
-     * saat ini. Nomor issue dihitung per generate (001/00N), nomor urut melanjutkan
-     * last_nomor_urut, dan ledger dicatat satu baris per item per generate sehingga
-     * Batal bisa membaliknya tepat. Dipanggil di dalam transaksi GenerateKanbanService.
-     *
-     * @return array{circuit_count:int, shikake_count:int}
-     */
-    public function generateForGeneration(KanbanGeneration $generation): array
-    {
-        $schedules = AssySchedule::where('generation_id', $generation->id)
-            ->orderBy('seq')
-            ->orderBy('listing_id')
-            ->orderBy('id')
-            ->get();
-
-        if ($schedules->isEmpty()) {
-            return ['circuit_count' => 0, 'shikake_count' => 0];
-        }
-
-        $conveyor = MasterConveyor::withoutGlobalScope('restrictedByArea')->findOrFail($generation->conveyor_id);
-        $date     = $generation->schedule_date->format('Y-m-d');
-
-        return [
-            'circuit_count' => $this->generateCircuitKanbans($conveyor->id, $conveyor, $schedules, $date, $generation->shift, $generation),
-            'shikake_count' => $this->generateShikakeKanbans($conveyor->id, $conveyor, $schedules, $date, $generation->shift, $generation),
-        ];
-    }
-
-    /**
      * Generate circuit kanbans with carry-over logic
      * 
      * @param int $conveyorId
@@ -153,7 +117,7 @@ class KanbanGeneratorService
      * @param int $shift
      * @return int
      */
-    private function generateCircuitKanbans(int $conveyorId, MasterConveyor $conveyor, Collection $schedules, string $date, int $shift, ?KanbanGeneration $generation = null): int
+    private function generateCircuitKanbans(int $conveyorId, MasterConveyor $conveyor, Collection $schedules, string $date, int $shift): int
     {
         $totalKanbans = 0;
         $conveyorCode = $conveyor->conveyor ?? 'CVX';
@@ -163,11 +127,6 @@ class KanbanGeneratorService
 
         // Get all circuits linked to these assy codes
         $circuitGroups = $this->getCircuitsForAssyCodes($assyCodes, $conveyorId);
-
-        // Salinan kolom master yang dicetak, supaya mengubah master sesudah ini tidak
-        // mengubah tiket kanban yang terbit sekarang (lihat KanbanSnapshotService).
-        $snapshotIds = app(KanbanSnapshotService::class)
-            ->circuitSnapshots(array_column($circuitGroups, 'master_circuit_id'), $conveyorId);
 
         Log::info("KanbanGeneratorService: Processing circuits", [
             'assy_codes_count' => $assyCodes->count(),
@@ -234,9 +193,6 @@ class KanbanGeneratorService
             }
             $circuitData['split_count'] = $splitCount;
             $circuitData['split_rank'] = $splitRank;
-            // Per generate hanya ada satu CO, jadi sisa pembagian dirotasi menurut nomor CO,
-            // bukan urutan CO di dalam shift (sama bila keempat CO shift itu terisi).
-            $circuitData['split_by_cutoff'] = $generation !== null;
 
             // Calculate kebutuhan per cutoff based on schedule qty and circuit's relevant assy codes
             $schedulesWithKebutuhan = $this->calculateKebutuhanPerCutoff($schedules, $circuitData);
@@ -279,8 +235,6 @@ class KanbanGeneratorService
                     'cutoff' => $kanban['cutoff'],
                     'is_printed' => false,
                     'print_count' => 0,
-                    'snapshot_id' => $snapshotIds[(int) $circuitData['master_circuit_id']] ?? null,
-                    'generation_id' => $generation?->id,
                 ]);
                 $totalKanbans++;
             }
@@ -296,20 +250,6 @@ class KanbanGeneratorService
 
             // Record the generation in the ledger so reverse can undo it exactly
             // (delta = produced - kebutuhan) and the balance report can trace it.
-            if ($generation) {
-                KanbanGenerationLog::recordGeneration(
-                    $generation,
-                    KanbanGenerationLog::TYPE_CIRCUIT,
-                    (int) $circuitData['master_circuit_id'],
-                    count($result['kanban_list']),
-                    (int) $circuitData['qty_kanban'],
-                    $totalKebutuhan,
-                    $sisaBefore,
-                    (int) $result['sisa_akhir']
-                );
-                continue;
-            }
-
             KanbanGenerationLog::record(
                 $conveyorId,
                 KanbanGenerationLog::TYPE_CIRCUIT,
@@ -337,7 +277,7 @@ class KanbanGeneratorService
      * @param int $shift
      * @return int
      */
-    private function generateShikakeKanbans(int $conveyorId, MasterConveyor $conveyor, Collection $schedules, string $date, int $shift, ?KanbanGeneration $generation = null): int
+    private function generateShikakeKanbans(int $conveyorId, MasterConveyor $conveyor, Collection $schedules, string $date, int $shift): int
     {
         $totalKanbans = 0;
         $conveyorCode = $conveyor->conveyor ?? 'CVX';
@@ -347,10 +287,6 @@ class KanbanGeneratorService
 
         // Get all shikakes linked to these assy codes
         $shikakeGroups = $this->getShikakesForAssyCodes($assyCodes, $conveyorId);
-
-        // Salinan kolom master yang dicetak (lihat generateCircuitKanbans).
-        $snapshotIds = app(KanbanSnapshotService::class)
-            ->shikakeSnapshots(array_column($shikakeGroups, 'master_shikake_id'), $conveyorId);
 
         Log::info("KanbanGeneratorService: Processing shikakes", [
             'assy_codes_count' => $assyCodes->count(),
@@ -394,8 +330,6 @@ class KanbanGeneratorService
                     'process' => $shikakeData['process'],
                     'is_printed' => false,
                     'print_count' => 0,
-                    'snapshot_id' => $snapshotIds[(int) $shikakeData['master_shikake_id']] ?? null,
-                    'generation_id' => $generation?->id,
                 ]);
                 $totalKanbans++;
             }
@@ -410,20 +344,6 @@ class KanbanGeneratorService
             );
 
             // Record the generation in the ledger (see circuit path for rationale).
-            if ($generation) {
-                KanbanGenerationLog::recordGeneration(
-                    $generation,
-                    KanbanGenerationLog::TYPE_SHIKAKE,
-                    (int) $shikakeData['master_shikake_id'],
-                    count($result['kanban_list']),
-                    (int) $shikakeData['qty_kanban'],
-                    $totalKebutuhan,
-                    $sisaBefore,
-                    (int) $result['sisa_akhir']
-                );
-                continue;
-            }
-
             KanbanGenerationLog::record(
                 $conveyorId,
                 KanbanGenerationLog::TYPE_SHIKAKE,
@@ -480,6 +400,11 @@ class KanbanGeneratorService
             }
             $tempSisa -= $kebutuhan;
         }
+
+        Log::info("KanbanGeneratorService: First pass complete", [
+            'total_issue' => $totalIssue,
+            'temp_sisa' => $tempSisa
+        ]);
 
         // Second pass: generate kanbans with issue format XXX/YYY
         foreach ($schedulesWithKebutuhan as $item) {
@@ -561,7 +486,7 @@ class KanbanGeneratorService
                     'cct_code' => $circuit->cct_code,
                     'to_store' => $circuit->to_store,
                     'shikake_code' => $circuit->shikake_code,
-                    'qty_kanban' => $this->lot($circuit->qty, "circuit {$circuit->cct_no} ({$circuit->cct_code})"),
+                    'qty_kanban' => $circuit->qty ?? 1, // Fallback to 1 if not set
                     'released_note' => $circuit->released_note ?? null,
                     'assy_codes' => [],
                 ];
@@ -616,7 +541,7 @@ class KanbanGeneratorService
                     'carline' => $shikake->carline ?? '',
                     'code' => $shikakeCode,
                     'process' => $shikake->process,
-                    'qty_kanban' => $this->lot($shikake->qty, "shikake {$shikakeCode} ({$shikake->process})"),
+                    'qty_kanban' => $shikake->qty ?? 1, // Fallback to 1 if not set
                     'released_note' => $shikake->released_note ?? null,
                     'assy_codes' => [],
                 ];
@@ -690,8 +615,7 @@ class KanbanGeneratorService
                 $rem  = $kebutuhan % $n;
                 // Exactly $rem stores get +1 each cutoff (so the per-cutoff sum is preserved);
                 // rotating by $idx spreads those +1 evenly across stores over the cutoffs.
-                $pos = !empty($itemData['split_by_cutoff']) ? ((int) $row['cutoff'] - 1) : $idx;
-                $getsExtra = (((($rank - $pos) % $n) + $n) % $n) < $rem;
+                $getsExtra = (((($rank - $idx) % $n) + $n) % $n) < $rem;
                 $share = $base + ($getsExtra ? 1 : 0);
                 if ($share > 0) {
                     $row['kebutuhan'] = $share;
@@ -702,19 +626,6 @@ class KanbanGeneratorService
         }
 
         return $result;
-    }
-
-    /**
-     * Lot dari master. Master tanpa lot menghentikan generate dengan pesan jelas; dulu dianggap
-     * lot 1, sehingga satu shift menerbitkan ribuan kanban berisi 1 pcs.
-     */
-    private function lot($qty, string $item): int
-    {
-        if ((int) $qty <= 0) {
-            throw new \RuntimeException("Qty per kanban {$item} belum diisi di master. Isi dulu di Master Data, lalu ulangi.");
-        }
-
-        return (int) $qty;
     }
 
     /**
@@ -747,15 +658,6 @@ class KanbanGeneratorService
      * Must be called BEFORE clearing kanban data so we can read the old records.
      * Only reverses sisa (carry-over). nomor_urut is NOT reversed to prevent duplicates.
      *
-     * Pembalikan bisa membuat sisa NEGATIF, dan itu disimpan apa adanya: mutasi sesudah
-     * generate ini (defect, atau generate shift berikutnya) sudah memakai sisa lot dari kanban
-     * yang sekarang dihapus, jadi barangnya memang kurang sebanyak itu. Verify berikutnya —
-     * shift ini lagi maupun shift lain — menerbitkan kanban lebih untuk menutupnya, sehingga
-     * saldo selalu = saldo awal + Σ generate + addition − defect.
-     *
-     * Dulu kekurangan dipotong ke 0: unverify lalu verify S1 saat S2 sudah diverifikasi membuat
-     * stok semu, dan shift sesudahnya dicetak kurang (AB8 17-12-2026: 75 circuit, +1.995 pcs).
-     *
      * @param int $conveyorId
      * @param string $date
      * @param int $shift
@@ -771,7 +673,6 @@ class KanbanGeneratorService
         $ledgerRows = KanbanGenerationLog::where('conveyor_id', $conveyorId)
             ->whereDate('schedule_date', $date)
             ->where('shift', $shift)
-            ->whereNull('generation_id')
             ->get();
 
         $ledgerHandled = [
@@ -782,9 +683,15 @@ class KanbanGeneratorService
         foreach ($ledgerRows as $row) {
             $ledgerHandled[$row->item_type][] = (int) $row->master_id;
 
-            $balance = $row->item_type === KanbanGenerationLog::TYPE_CIRCUIT
-                ? KanbanBalanceCircuit::kunci($conveyorId, (int) $row->master_id)
-                : KanbanBalanceShikake::kunci($conveyorId, (int) $row->master_id);
+            if ($row->item_type === KanbanGenerationLog::TYPE_CIRCUIT) {
+                $balance = KanbanBalanceCircuit::where('conveyor_id', $conveyorId)
+                    ->where('master_circuit_id', $row->master_id)
+                    ->first();
+            } else {
+                $balance = KanbanBalanceShikake::where('conveyor_id', $conveyorId)
+                    ->where('master_shikake_id', $row->master_id)
+                    ->first();
+            }
 
             if (!$balance) {
                 continue;
@@ -794,14 +701,16 @@ class KanbanGeneratorService
             $newSisa = $oldSisa - (int) $row->delta;
 
             if ($newSisa < 0) {
-                Log::info("KanbanGeneratorService: ledger reverse left a deficit; covered by the next generation", [
+                // Should not happen with exact reversal unless other mutations (defect)
+                // pushed sisa below this generation's surplus. Clamp and flag it.
+                Log::warning("KanbanGeneratorService: ledger reverse would make sisa negative; clamped to 0", [
                     'conveyor_id' => $conveyorId,
                     'item_type'   => $row->item_type,
                     'master_id'   => $row->master_id,
                     'old_sisa'    => $oldSisa,
                     'delta'       => $row->delta,
-                    'deficit'     => $newSisa,
                 ]);
+                $newSisa = 0;
             }
 
             $balance->sisa = $newSisa;
@@ -843,7 +752,6 @@ class KanbanGeneratorService
         $scheduleIds = AssySchedule::where('conveyor_id', $conveyorId)
             ->whereDate('schedule', $date)
             ->where('shift', $shift)
-            ->whereNull('generation_id')
             ->pluck('id');
 
         if ($scheduleIds->isEmpty()) {
@@ -943,33 +851,6 @@ class KanbanGeneratorService
     }
 
     /**
-     * Jumlah kanban yang sudah diprint pada satu schedule group (conveyor + tanggal + shift).
-     *
-     * Kanban yang sudah tercetak sudah beredar dan di-cutting. Unverify / verify ulang
-     * menghapusnya (beserta riwayat print-nya) lalu menerbitkan nomor baru, sehingga
-     * circuit yang sama bisa di-cutting dua kali tanpa terlihat di History.
-     *
-     * @return array{circuit: int, shikake: int, total: int}
-     */
-    public function countPrintedKanbans(int $conveyorId, string $date, int $shift): array
-    {
-        $scheduleIds = AssySchedule::where('conveyor_id', $conveyorId)
-            ->whereDate('schedule', $date)
-            ->where('shift', $shift)
-            ->whereNull('generation_id')
-            ->pluck('id');
-
-        if ($scheduleIds->isEmpty()) {
-            return ['circuit' => 0, 'shikake' => 0, 'total' => 0];
-        }
-
-        $circuit = AssyScheduleCircuit::whereIn('assy_schedule_id', $scheduleIds)->where('is_printed', true)->count();
-        $shikake = AssyScheduleShikake::whereIn('assy_schedule_id', $scheduleIds)->where('is_printed', true)->count();
-
-        return ['circuit' => $circuit, 'shikake' => $shikake, 'total' => $circuit + $shikake];
-    }
-
-    /**
      * Clear existing kanban data for a schedule group
      * 
      * @param int $conveyorId
@@ -982,20 +863,12 @@ class KanbanGeneratorService
         $scheduleIds = AssySchedule::where('conveyor_id', $conveyorId)
             ->whereDate('schedule', $date)
             ->where('shift', $shift)
-            ->whereNull('generation_id')
             ->pluck('id');
 
         if ($scheduleIds->isNotEmpty()) {
-            // Verify pertama kali belum punya kanban. DELETE yang tidak menemukan baris tetap
-            // mengunci celah di ujung index (id jadwal baru selalu paling besar), sehingga dua
-            // conveyor yang diverifikasi bersamaan saling menunggu saat menambah kanban: deadlock,
-            // dan verify yang kalah gagal.
-            foreach ([AssyScheduleCircuit::class, AssyScheduleShikake::class] as $model) {
-                if ($model::whereIn('assy_schedule_id', $scheduleIds)->exists()) {
-                    $model::whereIn('assy_schedule_id', $scheduleIds)->delete();
-                }
-            }
-
+            AssyScheduleCircuit::whereIn('assy_schedule_id', $scheduleIds)->delete();
+            AssyScheduleShikake::whereIn('assy_schedule_id', $scheduleIds)->delete();
+            
             Log::info("KanbanGeneratorService: Cleared existing kanban data", [
                 'schedule_ids_count' => $scheduleIds->count()
             ]);
@@ -1015,7 +888,6 @@ class KanbanGeneratorService
         $scheduleIds = AssySchedule::where('conveyor_id', $conveyorId)
             ->whereDate('schedule', $date)
             ->where('shift', $shift)
-            ->whereNull('generation_id')
             ->pluck('id');
 
         $circuitCount = AssyScheduleCircuit::whereIn('assy_schedule_id', $scheduleIds)->count();

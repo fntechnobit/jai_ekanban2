@@ -99,10 +99,6 @@ class MasterCircuitController extends Controller
         try {
             $circuit = $this->masterCircuitService->findById($id);
             
-            if ($request->has('qty') && (!ctype_digit(trim((string) $request->input('qty'))) || (int) $request->input('qty') < 1)) {
-                return ResponseHelper::error('Qty (isi per kanban) harus angka bulat lebih dari 0.');
-            }
-
             $data = $request->all();
             
             // Handle image upload
@@ -111,8 +107,10 @@ class MasterCircuitController extends Controller
                 $imageName = ImageHelper::resizeAndSave($image, 'uploads/circuit', 450);
                 $data['image_path'] = 'uploads/circuit/' . $imageName;
                 
-                // Gambar lama TIDAK dihapus: kanban yang sudah terbit mencetak salinan master
-                // (kanban_snapshot_circuit) yang masih menunjuk ke berkas itu.
+                // Delete old image if exists
+                if ($circuit->image_path && file_exists(public_path($circuit->image_path))) {
+                    unlink(public_path($circuit->image_path));
+                }
             }
             
             $this->masterCircuitService->update($circuit, $data);
@@ -217,7 +215,10 @@ class MasterCircuitController extends Controller
             $imageName = ImageHelper::resizeAndSave($drawing, 'uploads/circuit', 1200, 800);
             $newImagePath = 'uploads/circuit/' . $imageName;
 
-            // Gambar lama tidak dihapus, lihat update().
+            // Delete old image if exists
+            if ($circuit->image_path && file_exists(public_path($circuit->image_path))) {
+                unlink(public_path($circuit->image_path));
+            }
 
             $this->masterCircuitService->update($circuit, ['image_path' => $newImagePath]);
 

@@ -17,9 +17,6 @@ use Illuminate\Support\Facades\DB;
  * Sekarang:
  *   - hanya jadwal PERIOD_DAYS hari terakhir (lewat index assy_schedule.schedule)
  *   - hasil disimpan di cache CACHE_SECONDS, dipakai bersama semua user
- *   - STRAIGHT_JOIN mengunci urutan join mulai dari rentang tanggal itu. Tanpa ini, dengan
- *     statistik tabel tertentu MariaDB 10.4 memulai dari master conveyor dan membaca semua
- *     kanban: 12 detik, bukan 3 detik (diukur di salinan produksi 22-12-2026)
  */
 class DashboardService
 {
@@ -56,7 +53,7 @@ class DashboardService
             ->where('assy_schedule.schedule', '>=', $this->periodStart())
             ->where('assy_schedule_circuit.is_printed', true)
             ->select([
-                DB::raw('STRAIGHT_JOIN master_circuit.machine'),
+                'master_circuit.machine',
                 'master_conveyor.conveyor as conveyor_name',
                 DB::raw('COUNT(*) as total_printed'),
                 DB::raw('SUM(assy_schedule_circuit.print_count) as total_print_count'),
@@ -78,7 +75,7 @@ class DashboardService
             ->where('assy_schedule.schedule', '>=', $this->periodStart())
             ->where('assy_schedule_shikake.is_printed', true)
             ->select([
-                DB::raw('STRAIGHT_JOIN master_shikake.machine'),
+                'master_shikake.machine',
                 'master_shikake.process',
                 'master_conveyor.conveyor as conveyor_name',
                 DB::raw('COUNT(*) as total_printed'),
@@ -106,7 +103,7 @@ class DashboardService
                 ->whereNotNull('master_circuit.machine')
                 ->where('master_circuit.machine', '!=', '')
                 ->select([
-                    DB::raw('STRAIGHT_JOIN master_circuit.machine'),
+                    'master_circuit.machine',
                     DB::raw("'Cutting' as type"),
                     DB::raw('COUNT(*) as total'),
                 ])
@@ -121,7 +118,7 @@ class DashboardService
                 ->whereNotNull('master_shikake.machine')
                 ->where('master_shikake.machine', '!=', '')
                 ->select([
-                    DB::raw('STRAIGHT_JOIN master_shikake.machine'),
+                    'master_shikake.machine',
                     DB::raw("'Shikake' as type"),
                     DB::raw('COUNT(*) as total'),
                 ])

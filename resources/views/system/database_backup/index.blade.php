@@ -191,62 +191,9 @@
                     <i class="fa-solid fa-file-arrow-down me-1"></i> Download Backup (.sql)
                 </button>
                 <span id="download-spinner" class="ms-2 text-muted d-none">
-                    <i class="fa-solid fa-circle-notch fa-spin me-1"></i> Menyiapkan backup, biasanya 1–3 menit. Unduhan mulai sendiri; jangan tutup halaman ini...
+                    <i class="fa-solid fa-circle-notch fa-spin me-1"></i> Sedang memproses...
                 </span>
-                <input type="hidden" name="tanda" id="backup-tanda">
             </form>
-        </div>
-    </div>
-
-    <!-- Arsip Data 1 Bulan -->
-    <div class="card mt-3" id="arsip-card">
-        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <h5 class="card-title mb-0">
-                <i class="fa-solid fa-box-archive me-1"></i> Arsip Data (simpan 1 bulan)
-            </h5>
-            <span id="arsip-aktif" class="badge bg-secondary">memuat...</span>
-        </div>
-        <div class="card-body">
-            <p class="text-muted mb-2">
-                Data transaksi sebelum <strong>tanggal 1 bulan lalu</strong> (listing, jadwal, kanban, riwayat print,
-                ledger, log addition/defect) dipindahkan ke file arsip <strong>.sql.gz</strong> lalu dihapus dari database.
-                Master, saldo sisa lot, dan nomor urut tidak pernah dihapus. Sisa saldo generate per CO dibawa sebagai
-                <strong>saldo pindahan</strong>; saldo sebelum dan sesudah arsip harus sama, kalau beda arsip dibatalkan.
-            </p>
-            <p class="text-muted mb-3 small">
-                Otomatis tiap tanggal 1 pukul 05:00 (Task Scheduler Windows). Batas arsip berikutnya:
-                <strong id="arsip-batas">-</strong>.
-                <span id="arsip-berlaku-wrap" class="d-none">Batas yang sudah berlaku: <strong id="arsip-berlaku"></strong>
-                (sinkron SIREP tidak menulis listing sebelum tanggal ini).</span>
-            </p>
-
-            <div id="arsip-berjalan" class="alert alert-info d-none">
-                <i class="fa-solid fa-circle-notch fa-spin me-1"></i>
-                <span id="arsip-berjalan-teks"></span>
-            </div>
-
-            <div class="d-flex flex-wrap gap-2 mb-3">
-                <button type="button" class="btn btn-outline-primary" id="btn-arsip-pratinjau">
-                    <i class="fa-solid fa-magnifying-glass me-1"></i> Pratinjau
-                </button>
-                <button type="button" class="btn btn-warning d-none" id="btn-arsip-jalankan">
-                    <i class="fa-solid fa-box-archive me-1"></i> Arsipkan sekarang
-                </button>
-            </div>
-
-            <div id="arsip-pratinjau" class="mb-3"></div>
-
-            <h6 class="fw-semibold">Riwayat arsip</h6>
-            <div class="table-responsive">
-                <table class="table table-sm table-bordered align-middle mb-0">
-                    <thead><tr>
-                        <th>#</th><th>Data sebelum</th><th>Status</th><th>Mulai</th><th>Selesai</th>
-                        <th class="text-end">Kanban</th><th class="text-end">Jadwal</th><th class="text-end">Listing</th>
-                        <th class="text-end">Saldo pindahan</th><th>File</th>
-                    </tr></thead>
-                    <tbody id="arsip-riwayat"><tr><td colspan="10" class="text-muted">Memuat...</td></tr></tbody>
-                </table>
-            </div>
         </div>
     </div>
 
@@ -294,128 +241,12 @@
         btn.disabled = true;
         spinner.classList.remove('d-none');
 
-        // Server mengirim cookie ini bersama unduhannya. Dulu tanda "sedang memproses" hilang
-        // sesudah 15 detik walau backup belum selesai dibuat.
-        const tanda = Math.random().toString(36).slice(2, 14).padEnd(8, '0');
-        document.getElementById('backup-tanda').value = tanda;
-        const mulai = Date.now();
-        const cek = setInterval(() => {
-            if (document.cookie.includes('backup_' + tanda + '=') || Date.now() - mulai > 15 * 60 * 1000) {
-                clearInterval(cek);
-                btn.disabled = false;
-                spinner.classList.add('d-none');
-            }
-        }, 1000);
+        // Aktifkan lagi setelah 15 detik agar bisa download ulang
+        setTimeout(() => {
+            btn.disabled = false;
+            spinner.classList.add('d-none');
+        }, 15000);
     });
-})();
-
-// ── Arsip data 1 bulan ───────────────────────────────────────────────────
-(function () {
-    const URL_STATUS    = @json(route('system.arsip.status'));
-    const URL_PRATINJAU = @json(route('system.arsip.pratinjau'));
-    const URL_JALANKAN  = @json(route('system.arsip.jalankan'));
-    const NAMA = {
-        listing_stage: 'Listing', saldo_pindahan: 'Saldo pindahan lama (digabung)', assy_schedule: 'Jadwal',
-        assy_schedule_circuit: 'Kanban circuit', assy_schedule_shikake: 'Kanban shikake',
-        kanban_generation_log: 'Ledger sisa lot', kanban_generation: 'Catatan generate per CO', generate_draft: 'Isian manual',
-        addition_log_circuit: 'Log addition circuit', addition_log_shikake: 'Log addition shikake',
-        defect_log_circuit: 'Log defect circuit', defect_log_shikake: 'Log defect shikake'
-    };
-    const WARNA = { berhasil: 'success', gagal: 'danger', berjalan: 'info', terhenti: 'warning' };
-    const esc = s => $('<div>').text(s == null ? '' : String(s)).html();
-    const f = n => Number(n || 0).toLocaleString('id-ID');
-    let timer = null, status = null;
-
-    function muat() {
-        $.getJSON(URL_STATUS).done(function (s) {
-            status = s;
-            $('#arsip-aktif').attr('class', 'badge bg-' + (s.aktif ? 'success' : 'secondary'))
-                .text(s.aktif ? 'Aktif' : 'Belum aktif (KANBAN_ARSIP_AKTIF)');
-            $('#arsip-batas').text(s.batas.split('-').reverse().join('-'));
-            $('#arsip-berlaku-wrap').toggleClass('d-none', !s.batas_berlaku);
-            $('#arsip-berlaku').text(s.batas_berlaku ? s.batas_berlaku.split('-').reverse().join('-') : '');
-            $('#btn-arsip-jalankan').toggleClass('d-none', !(s.admin && s.aktif)).prop('disabled', !!s.berjalan);
-            $('#btn-arsip-pratinjau').toggleClass('d-none', !s.admin);
-
-            $('#arsip-berjalan').toggleClass('d-none', !s.berjalan);
-            if (s.berjalan) {
-                $('#arsip-berjalan-teks').text('Arsip #' + s.berjalan.id + ' sedang berjalan (langkah: ' + s.berjalan.langkah
-                    + ', mulai ' + s.berjalan.mulai + '). Generate per CO menunggu sampai selesai.');
-            }
-
-            $('#arsip-riwayat').html(s.riwayat.length ? s.riwayat.map(function (r) {
-                return '<tr><td>' + r.id + '</td><td>' + esc(r.batas) + '</td>'
-                    + '<td><span class="badge bg-' + (WARNA[r.status] || 'secondary') + '">' + esc(r.status) + '</span>'
-                    + (r.pesan && r.status !== 'berhasil' ? '<div class="small text-danger">' + esc(r.pesan) + '</div>' : '')
-                    + (r.ditahan ? '<div class="small text-muted">' + f(r.ditahan) + ' baris berubah selama arsip: ditahan sampai arsip berikutnya</div>' : '') + '</td>'
-                    + '<td>' + esc(r.mulai) + '</td><td>' + esc(r.selesai) + '</td>'
-                    + '<td class="text-end">' + f(r.kanban) + '</td><td class="text-end">' + f(r.jadwal) + '</td>'
-                    + '<td class="text-end">' + f(r.listing) + '</td><td class="text-end">' + (r.pindahan == null ? '-' : f(r.pindahan) + ' baris') + '</td>'
-                    + '<td>' + (r.file ? '<a href="' + r.file + '" title="' + esc(r.nama_file) + '"><i class="fa-solid fa-file-zipper me-1"></i>Unduh</a>' : '-') + '</td></tr>';
-            }).join('') : '<tr><td colspan="10" class="text-muted">Belum pernah ada arsip.</td></tr>');
-
-            clearTimeout(timer);
-            if (s.berjalan) {
-                timer = setTimeout(muat, 5000);
-            }
-        }).fail(function () {
-            $('#arsip-riwayat').html('<tr><td colspan="10" class="text-danger">Gagal memuat status arsip.</td></tr>');
-        });
-    }
-
-    $('#btn-arsip-pratinjau').on('click', function () {
-        const $b = $(this).prop('disabled', true);
-        $('#arsip-pratinjau').html('<span class="text-muted"><i class="fa-solid fa-circle-notch fa-spin me-1"></i> Menghitung...</span>');
-        $.getJSON(URL_PRATINJAU).done(function (p) {
-            const baris = Object.keys(p.jumlah).filter(t => p.jumlah[t] > 0)
-                .map(t => '<tr><td>' + esc(NAMA[t] || t) + '</td><td class="text-end">' + f(p.jumlah[t]) + '</td></tr>').join('');
-            const pind = p.pindahan.length
-                ? p.pindahan.map(x => esc(x.conveyor) + ': ' + f(x.assy) + ' assy, ' + f(x.qty) + ' pcs').join('; ')
-                : 'tidak ada';
-            $('#arsip-pratinjau').html('<div class="border rounded p-2"><div class="fw-semibold mb-1">Akan diarsip: data sebelum '
-                + esc(p.batas.split('-').reverse().join('-')) + '</div>'
-                + (baris ? '<table class="table table-sm mb-2" style="max-width:420px"><tbody>' + baris + '</tbody></table>' : '<p class="mb-2">Tidak ada data yang perlu diarsip.</p>')
-                + '<div class="small text-muted">Ditahan karena masih dipakai jadwal sesudah batas: ' + f(p.ditahan.listing) + ' listing, '
-                + f(p.ditahan.jadwal) + ' jadwal (ikut diarsip bulan berikutnya). Saldo pindahan baru: ' + pind + '.</div></div>');
-        }).fail(function (x) {
-            $('#arsip-pratinjau').html('<span class="text-danger">' + esc((x.responseJSON && x.responseJSON.message) || 'Pratinjau gagal') + '</span>');
-        }).always(() => $b.prop('disabled', false));
-    });
-
-    $('#btn-arsip-jalankan').on('click', function () {
-        Swal.fire({
-            icon: 'warning',
-            title: 'Arsipkan data sebelum ' + status.batas.split('-').reverse().join('-') + '?',
-            html: 'Data dipindahkan ke file arsip lalu <b>dihapus dari database</b>. Berjalan beberapa menit di latar; '
-                + 'selama itu Generate per CO menunggu. Jalankan di luar jam print.',
-            showCancelButton: true,
-            confirmButtonText: 'Ya, arsipkan',
-            cancelButtonText: 'Batal'
-        }).then(function (r) {
-            if (!r.isConfirmed) return;
-            const terakhir = status.riwayat.length ? status.riwayat[0].id : 0;
-            $.post(URL_JALANKAN).done(function (res) {
-                Swal.fire('Dijalankan', res.message, 'success');
-                setTimeout(muat, 3000);
-                // Proses latar yang tidak pernah mulai tidak bisa memberi tahu sendiri.
-                setTimeout(function () {
-                    $.getJSON(URL_STATUS).done(function (s) {
-                        if (s.berjalan || (s.riwayat.length && s.riwayat[0].id > terakhir)) return;
-                        Swal.fire({
-                            icon: 'warning',
-                            title: 'Arsip belum mulai',
-                            html: 'Proses latar tidak berjalan dari halaman ini. Jalankan dari PowerShell di folder aplikasi:<br><code>'
-                                + esc(res.perintah) + '</code>'
-                        });
-                    });
-                }, 20000);
-            }).fail(function (x) {
-                Swal.fire('Tidak dijalankan', (x.responseJSON && x.responseJSON.message) || 'Gagal menjalankan arsip.', 'error');
-            });
-        });
-    });
-
-    muat();
 })();
 </script>
 @endpush

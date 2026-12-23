@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\ArsipLog;
 use App\Models\BalanceResetLog;
 use App\Models\BalanceResetSnapshot;
 use App\Models\MasterConveyor;
@@ -393,11 +392,6 @@ class BalanceResetService
      */
     public function apply(array $conveyorIds, string $cutoff, ?string $note = null): array
     {
-        // Arsip bulanan sedang memindahkan data lama dan saldo: penyamaan menunggu sampai selesai.
-        if ($arsip = ArsipLog::berjalan()) {
-            return ['success' => false, 'message' => "Arsip data #{$arsip->id} sedang berjalan. Coba lagi beberapa menit lagi."];
-        }
-
         $preview = $this->preview($conveyorIds, $cutoff);
 
         if (!$preview['ok']) {
@@ -420,8 +414,6 @@ class BalanceResetService
 
         try {
             DB::beginTransaction();
-            // Verifikasi, addition, dan defect conveyor ini menunggu sampai selesai.
-            $this->kunciConveyor($local->pluck('id')->all());
 
             $log = BalanceResetLog::create([
                 'cutoff_date'  => $cutoff,
@@ -453,23 +445,6 @@ class BalanceResetService
                         ->where('conveyor_id', $cv->id)
                         ->whereDate('schedule_date', '>', $cutoff)
                         ->delete();
-
-                    // Hasil Generate Kanban per CO tidak punya bentuk "rencana": barisnya dihapus
-                    // beserta catatan generate-nya, sehingga qty-nya kembali ke saldo.
-                    $generationIds = DB::table('assy_schedule')
-                        ->whereIn('id', $purge['schedule_ids'])
-                        ->whereNotNull('generation_id')
-                        ->distinct()
-                        ->pluck('generation_id');
-
-                    $counts['schedule'] += DB::table('assy_schedule')
-                        ->whereIn('id', $purge['schedule_ids'])
-                        ->whereNotNull('generation_id')
-                        ->delete();
-
-                    if ($generationIds->isNotEmpty()) {
-                        DB::table('kanban_generation')->whereIn('id', $generationIds)->delete();
-                    }
 
                     $counts['schedule'] += DB::table('assy_schedule')
                         ->whereIn('id', $purge['schedule_ids'])
@@ -577,12 +552,6 @@ class BalanceResetService
         return $changed;
     }
 
-    /** Urutan kunci sama dengan verifikasi: conveyor dulu, menurut id. */
-    private function kunciConveyor(array $ids): void
-    {
-        MasterConveyor::withoutGlobalScope('restrictedByArea')->whereIn('id', $ids ?: [0])->orderBy('id')->lockForUpdate()->get(['id']);
-    }
-
     /**
      * Batalkan satu penyamaan: kembalikan saldo ke nilai sebelum ditulis.
      *
@@ -603,18 +572,6 @@ class BalanceResetService
 
         try {
             DB::beginTransaction();
-            $this->kunciConveyor((array) $log->conveyor_ids);
-
-            // Mengembalikan saldo dan nomor urut lama akan membuang mutasi sesudahnya, dan nomor yang
-            // sudah terbit dipakai lagi (barcode ganda). Hanya sah bila belum ada apa pun sesudahnya.
-            foreach (['kanban_generation_log', 'addition_log_circuit', 'addition_log_shikake', 'defect_log_circuit', 'defect_log_shikake'] as $tabel) {
-                if (DB::table($tabel)->whereIn('conveyor_id', (array) $log->conveyor_ids)->where('created_at', '>', $log->created_at)->exists()) {
-                    DB::rollBack();
-
-                    return ['success' => false, 'message' => 'Tidak bisa dibatalkan: sudah ada verifikasi, addition, atau defect di conveyor itu '
-                        . 'sesudah penyamaan. Koreksi selisihnya lewat Addition atau Defect.'];
-                }
-            }
 
             $restored = 0;
 

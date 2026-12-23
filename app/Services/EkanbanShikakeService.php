@@ -10,7 +10,6 @@ use App\Models\MasterShikakeDblCrimp;
 use App\Models\MasterShikakeTwist;
 use Illuminate\Http\Request;
 use App\Support\CutoffPrintRule;
-use App\Support\GrupKanban;
 use App\Support\SameDay;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -71,7 +70,7 @@ class EkanbanShikakeService
             'identifier',                    // 2 - Code
             'conveyor',                      // 3 - CV
             'family',                        // 4 - Family
-            'qty',                           // 5 - Qty (lot kanban saat generate)
+            'master_shikake.qty',            // 5 - Qty
             'issue_count',                   // 6 - Issue count
             'barcodes',                      // 7 - Kanban
             'shift',                         // 8 - Shift
@@ -92,9 +91,6 @@ class EkanbanShikakeService
         } else {
             $data = $query->skip($start)->take($length)->get();
         }
-
-        // Tampilkan isi kanban sesuai salinan master saat generate.
-        app(KanbanSnapshotService::class)->overlayShikakes($data);
 
         // Highest cut off whose kanban may be printed right now - a cut off only
         // unlocks once every earlier cut off in the same scope is fully printed.
@@ -175,17 +171,14 @@ class EkanbanShikakeService
             ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
             ->join('master_shikake', 'assy_schedule_shikake.master_shikake_id', '=', 'master_shikake.id')
             ->leftJoin('listing_stage', 'assy_schedule.listing_id', '=', 'listing_stage.id')
-            // Jadwal dari saldo pindahan (listing sudah diarsip) membawa carline-nya sendiri.
-            ->leftJoin('saldo_pindahan', 'assy_schedule.saldo_pindahan_id', '=', 'saldo_pindahan.id')
             // Left join child tables to get identifiers
             ->leftJoin('master_shikake_bonder', 'master_shikake.id', '=', 'master_shikake_bonder.master_shikake_id')
             ->leftJoin('master_shikake_joint', 'master_shikake.id', '=', 'master_shikake_joint.master_shikake_id')
             ->leftJoin('master_shikake_shield', 'master_shikake.id', '=', 'master_shikake_shield.master_shikake_id')
             ->leftJoin('master_shikake_dbl_crimp', 'master_shikake.id', '=', 'master_shikake_dbl_crimp.master_shikake_id')
             ->where('assy_schedule.is_lock', '!=', 0)
-            // Master yang sudah dihapus TIDAK disaring (sama dengan circuit): kanbannya sudah
-            // diverifikasi dan dibutuhkan di lini. Dulu kanban itu hilang dari daftar print,
-            // cetak ulang, dan history begitu masternya dihapus (C7 20-10-2026: tercetak 6 dari 11).
+            // Only reference live masters (raw joins bypass the SoftDeletes scope).
+            ->whereNull('master_shikake.deleted_at')
             ->where(function($query) use ($conditions) {
                 foreach ($conditions as $condition) {
                     $query->orWhere(function($q) use ($condition) {
@@ -199,7 +192,7 @@ class EkanbanShikakeService
                 'assy_schedule.id as assy_schedule_id',
                 'master_conveyor.conveyor',
                 'master_conveyor.pallet_qty',
-                DB::raw('COALESCE(listing_stage.carline, saldo_pindahan.carline) as carline'),
+                'listing_stage.carline',
                 'master_shikake.id as shikake_id',
                 'master_shikake.process',
                 'master_shikake.conveyor as shikake_conveyor',
@@ -207,10 +200,8 @@ class EkanbanShikakeService
                 // Must be aliased to the same name "qty" (not shikake_qty) so it is
                 // returned last and overrides assy_schedule.qty pulled in by the
                 // assy_schedule.* wildcard above — the print ticket must show the
-                // per-kanban qty, not the schedule's total qty. Diambil dari qty_kanban
-                // (lot saat generate), BUKAN master_shikake.qty, supaya tiket tetap sama
-                // dengan barcode-nya bila lot di master diubah sesudah generate.
-                'assy_schedule_shikake.qty_kanban as qty',
+                // per-kanban qty (master_shikake.qty), not the schedule's total qty.
+                'master_shikake.qty as qty',
                 'master_shikake.family',
                 'master_shikake.sequence',
                 'master_shikake.image_path',
@@ -222,7 +213,6 @@ class EkanbanShikakeService
                 'assy_schedule_shikake.qty_listing',
                 'assy_schedule_shikake.qty_kanban',
                 'assy_schedule_shikake.cutoff as kanban_cutoff',
-                'assy_schedule_shikake.snapshot_id',
                 // Identifier fields from child tables
                 'master_shikake_bonder.bonder_no',
                 'master_shikake_joint.bonder_no as joint_bonder_no',
@@ -254,12 +244,6 @@ class EkanbanShikakeService
 
         foreach ($shikakes as $shikake) {
             $shikake->details = $details[$shikake->process][$shikake->shikake_id] ?? null;
-        }
-
-        // Isi tiket mengikuti salinan master saat generate, termasuk detail proses.
-        app(KanbanSnapshotService::class)->overlayShikakes($shikakes);
-
-        foreach ($shikakes as $shikake) {
             $shikake->identifier = $this->getIdentifierByProcess($shikake);
         }
 
@@ -352,15 +336,17 @@ class EkanbanShikakeService
             ->leftJoin('master_shikake_joint', 'master_shikake.id', '=', 'master_shikake_joint.master_shikake_id')
             ->leftJoin('master_shikake_shield', 'master_shikake.id', '=', 'master_shikake_shield.master_shikake_id')
             ->leftJoin('master_shikake_dbl_crimp', 'master_shikake.id', '=', 'master_shikake_dbl_crimp.master_shikake_id')
-            // Termasuk kanban dari master yang sudah dihapus, lihat getShikakesForPrint().
             ->where('assy_schedule.is_lock', '!=', 0)
+            // Only reference live masters; raw joins ignore the SoftDeletes scope,
+            // so exclude soft-deleted masters explicitly to stay consistent with edit.
+            ->whereNull('master_shikake.deleted_at')
             ->select([
                 'assy_schedule_shikake.assy_schedule_id',
                 'assy_schedule_shikake.master_shikake_id',
                 'master_shikake.process',
                 'master_shikake.machine',
                 'master_shikake.family',
-                DB::raw('MAX(assy_schedule_shikake.qty_kanban) as qty'), // lot saat generate, bukan master
+                'master_shikake.qty',
                 'master_shikake.sequence',
                 'master_conveyor.conveyor',
                 'master_conveyor.pallet_qty',
@@ -382,8 +368,7 @@ class EkanbanShikakeService
                 // Print status - MIN means all must be printed for group to be "printed"
                 DB::raw('MIN(assy_schedule_shikake.is_printed) as is_printed'),
                 DB::raw('MAX(assy_schedule_shikake.last_printed_at) as last_printed_at'),
-                DB::raw('MAX(assy_schedule_shikake.print_count) as print_count'),
-                DB::raw('MAX(assy_schedule_shikake.snapshot_id) as snapshot_id')
+                DB::raw('MAX(assy_schedule_shikake.print_count) as print_count')
             ])
             ->groupBy([
                 'assy_schedule_shikake.assy_schedule_id',
@@ -418,9 +403,16 @@ class EkanbanShikakeService
      */
     public function anyAlreadyPrinted(array $groupIds): bool
     {
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            if (GrupKanban::batasi(DB::table('assy_schedule_shikake'), 'assy_schedule_shikake', 'master_shikake_id', $pasangan)->where('is_printed', true)->exists()) {
-                return true;
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', $groupId, 2);
+            if (count($parts) === 2) {
+                $exists = AssyScheduleShikake::where('assy_schedule_id', $parts[0])
+                    ->where('master_shikake_id', $parts[1])
+                    ->where('is_printed', true)
+                    ->exists();
+                if ($exists) {
+                    return true;
+                }
             }
         }
 
@@ -432,27 +424,26 @@ class EkanbanShikakeService
      */
     public function markAsPrinted(array $groupIds, $userId, bool $onlyUnprinted = false): int
     {
-        // Lewat PRIMARY KEY dengan urutan tetap, lihat EkanbanCircuitService::markAsPrinted().
-        $ids = [];
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            // SEMUA baris kanban di grup-grup ini
-            array_push($ids, ...GrupKanban::batasi(DB::table('assy_schedule_shikake'), 'assy_schedule_shikake', 'master_shikake_id', $pasangan)
-                // Tandai manual: baris yang sudah printed tidak disentuh (print_count tetap)
-                ->when($onlyUnprinted, fn ($q) => $q->where('is_printed', 0))
-                ->pluck('id'));
-        }
-        sort($ids);
-
         $updated = 0;
-        foreach (array_chunk(array_unique($ids), 500) as $potong) {
-            $updated += AssyScheduleShikake::whereIn('id', $potong)
-                ->when($onlyUnprinted, fn ($q) => $q->where('is_printed', 0))
-                ->update([
-                    'is_printed' => true,
-                    'last_printed_at' => now(),
-                    'last_printed_by' => $userId,
-                    'print_count' => DB::raw('COALESCE(print_count, 0) + 1')
-                ]);
+
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', $groupId, 2);
+            if (count($parts) === 2) {
+                $assyScheduleId = $parts[0];
+                $masterShikakeId = $parts[1];
+                
+                // Update ALL kanban rows in this group
+                $updated += AssyScheduleShikake::where('assy_schedule_id', $assyScheduleId)
+                    ->where('master_shikake_id', $masterShikakeId)
+                    // Tandai manual: baris yang sudah printed tidak disentuh (print_count tetap)
+                    ->when($onlyUnprinted, fn ($q) => $q->where('is_printed', 0))
+                    ->update([
+                        'is_printed' => true,
+                        'last_printed_at' => now(),
+                        'last_printed_by' => $userId,
+                        'print_count' => DB::raw('COALESCE(print_count, 0) + 1')
+                    ]);
+            }
         }
 
         return $updated;
@@ -467,31 +458,52 @@ class EkanbanShikakeService
      */
     public function verifyPrinted(array $groupIds): array
     {
-        $hasil = ['groups' => 0, 'groups_found' => 0, 'rows' => 0, 'unprinted_rows' => 0, 'missing_groups' => []];
-
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            $rows = GrupKanban::batasi(DB::table('assy_schedule_shikake'), 'assy_schedule_shikake', 'master_shikake_id', $pasangan)
-                ->select([
-                    'assy_schedule_id',
-                    'master_shikake_id',
-                    DB::raw('COUNT(*) as row_count'),
-                    DB::raw('SUM(CASE WHEN is_printed = 1 THEN 0 ELSE 1 END) as unprinted_count'),
-                ])
-                ->groupBy('assy_schedule_id', 'master_shikake_id')
-                ->get();
-
-            $hasil['groups'] += count($pasangan);
-            $hasil['groups_found'] += $rows->count();
-            $hasil['rows'] += (int) $rows->sum('row_count');
-            $hasil['unprinted_rows'] += (int) $rows->sum('unprinted_count');
-
-            foreach ($rows as $row) {
-                unset($pasangan[$row->assy_schedule_id . '-' . $row->master_shikake_id]);
+        $pairs = [];
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', trim($groupId), 2);
+            if (count($parts) === 2) {
+                $pairs[$parts[0] . '-' . $parts[1]] = [(int) $parts[0], (int) $parts[1]];
             }
-            array_push($hasil['missing_groups'], ...array_keys($pasangan));
         }
 
-        return $hasil;
+        if (!$pairs) {
+            return ['groups' => 0, 'groups_found' => 0, 'rows' => 0, 'unprinted_rows' => 0, 'missing_groups' => []];
+        }
+
+        $rows = DB::table('assy_schedule_shikake')
+            ->where(function ($q) use ($pairs) {
+                foreach ($pairs as [$scheduleId, $masterId]) {
+                    $q->orWhere(function ($w) use ($scheduleId, $masterId) {
+                        $w->where('assy_schedule_id', $scheduleId)
+                            ->where('master_shikake_id', $masterId);
+                    });
+                }
+            })
+            ->select([
+                'assy_schedule_id',
+                'master_shikake_id',
+                DB::raw('COUNT(*) as row_count'),
+                DB::raw('SUM(CASE WHEN is_printed = 1 THEN 0 ELSE 1 END) as unprinted_count'),
+            ])
+            ->groupBy('assy_schedule_id', 'master_shikake_id')
+            ->get();
+
+        $found = [];
+        $rowTotal = 0;
+        $unprinted = 0;
+        foreach ($rows as $row) {
+            $found[$row->assy_schedule_id . '-' . $row->master_shikake_id] = true;
+            $rowTotal += (int) $row->row_count;
+            $unprinted += (int) $row->unprinted_count;
+        }
+
+        return [
+            'groups' => count($pairs),
+            'groups_found' => count($found),
+            'rows' => $rowTotal,
+            'unprinted_rows' => $unprinted,
+            'missing_groups' => array_values(array_diff(array_keys($pairs), array_keys($found))),
+        ];
     }
 
     /**
@@ -592,6 +604,7 @@ class EkanbanShikakeService
             ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
             ->join('master_shikake', 'assy_schedule_shikake.master_shikake_id', '=', 'master_shikake.id')
             ->where('assy_schedule.is_lock', '!=', 0)
+            ->whereNull('master_shikake.deleted_at')
             ->where('assy_schedule_shikake.is_printed', 0)
             ->where('assy_schedule_shikake.cutoff', '<=', self::GATE_CUTOFF)
             // Hanya CO1/CO2 di area yang memakai aturan yang menahan CO3 ke atas.
@@ -615,20 +628,19 @@ class EkanbanShikakeService
      */
     public function getCutoffOrderViolation(array $groupIds): ?string
     {
-        // Pemeriksaan CO1/CO2 yang belum diprint cukup sekali per lingkup, bukan per kanban.
-        $tertahan = [];
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', $groupId, 2);
+            if (count($parts) !== 2) {
+                continue;
+            }
 
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            $grup = GrupKanban::batasi(
-                DB::table('assy_schedule_shikake')
-                    ->join('assy_schedule', 'assy_schedule_shikake.assy_schedule_id', '=', 'assy_schedule.id')
-                    ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
-                    ->join('master_shikake', 'assy_schedule_shikake.master_shikake_id', '=', 'master_shikake.id'),
-                'assy_schedule_shikake', 'master_shikake_id', $pasangan
-            )
+            $group = DB::table('assy_schedule_shikake')
+                ->join('assy_schedule', 'assy_schedule_shikake.assy_schedule_id', '=', 'assy_schedule.id')
+                ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
+                ->join('master_shikake', 'assy_schedule_shikake.master_shikake_id', '=', 'master_shikake.id')
+                ->where('assy_schedule_shikake.assy_schedule_id', $parts[0])
+                ->where('assy_schedule_shikake.master_shikake_id', $parts[1])
                 ->select([
-                    'assy_schedule_shikake.assy_schedule_id',
-                    'assy_schedule_shikake.master_shikake_id',
                     'assy_schedule.schedule',
                     'assy_schedule.shift',
                     'master_conveyor.master_area_id',
@@ -636,41 +648,41 @@ class EkanbanShikakeService
                     'master_shikake.process',
                     DB::raw('MAX(assy_schedule_shikake.cutoff) as cutoff'),
                 ])
-                ->groupBy('assy_schedule_shikake.assy_schedule_id', 'assy_schedule_shikake.master_shikake_id', 'assy_schedule.schedule', 'assy_schedule.shift',
-                    'master_conveyor.master_area_id', 'master_shikake.machine', 'master_shikake.process')
-                ->get()
-                ->keyBy(fn ($r) => $r->assy_schedule_id . '-' . $r->master_shikake_id);
+                ->groupBy('assy_schedule.schedule', 'assy_schedule.shift', 'master_conveyor.master_area_id', 'master_shikake.machine', 'master_shikake.process')
+                ->first();
 
-            foreach (array_keys($pasangan) as $kunci) {
-                $group = $grup->get($kunci);
+            if (!$group || $group->cutoff === null) {
+                continue;
+            }
 
-                // CO1 dan CO2 tidak pernah terkunci.
-                if (!$group || $group->cutoff === null || (int) $group->cutoff <= self::GATE_CUTOFF) {
-                    continue;
-                }
+            // CO1 dan CO2 tidak pernah terkunci.
+            if ((int) $group->cutoff <= self::GATE_CUTOFF) {
+                continue;
+            }
 
-                $lingkup = implode('|', [$group->schedule, $group->shift, $group->master_area_id, $group->machine, $group->process]);
+            // Area yang mematikan aturan (Master Area) bebas print cut off berapa pun.
+            if (!CutoffPrintRule::isOnForArea($group->master_area_id)) {
+                continue;
+            }
 
-                // Area yang mematikan aturan (Master Area) bebas print cut off berapa pun.
-                $tertahan[$lingkup] ??= CutoffPrintRule::isOnForArea($group->master_area_id)
-                    && DB::table('assy_schedule_shikake')
-                        ->join('assy_schedule', 'assy_schedule_shikake.assy_schedule_id', '=', 'assy_schedule.id')
-                        ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
-                        ->join('master_shikake', 'assy_schedule_shikake.master_shikake_id', '=', 'master_shikake.id')
-                        ->where('assy_schedule.is_lock', '!=', 0)
-                        ->where(fn ($q) => SameDay::where($q, 'assy_schedule.schedule', $group->schedule))
-                        ->where('assy_schedule.shift', $group->shift)
-                        ->where('master_conveyor.master_area_id', $group->master_area_id)
-                        ->where('master_shikake.machine', $group->machine)
-                        ->where('master_shikake.process', $group->process)
-                        ->where('assy_schedule_shikake.is_printed', 0)
-                        ->where('assy_schedule_shikake.cutoff', '<=', self::GATE_CUTOFF)
-                        ->exists();
+            $pendingCutoff = DB::table('assy_schedule_shikake')
+                ->join('assy_schedule', 'assy_schedule_shikake.assy_schedule_id', '=', 'assy_schedule.id')
+                ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
+                ->join('master_shikake', 'assy_schedule_shikake.master_shikake_id', '=', 'master_shikake.id')
+                ->where('assy_schedule.is_lock', '!=', 0)
+                ->whereNull('master_shikake.deleted_at')
+                ->where(fn ($q) => SameDay::where($q, 'assy_schedule.schedule', $group->schedule))
+                ->where('assy_schedule.shift', $group->shift)
+                ->where('master_conveyor.master_area_id', $group->master_area_id)
+                ->where('master_shikake.machine', $group->machine)
+                ->where('master_shikake.process', $group->process)
+                ->where('assy_schedule_shikake.is_printed', 0)
+                ->where('assy_schedule_shikake.cutoff', '<=', self::GATE_CUTOFF)
+                ->min('assy_schedule_shikake.cutoff');
 
-                if ($tertahan[$lingkup]) {
-                    return 'Kanban Cut Off ' . $group->cutoff . ' belum bisa diprint. '
-                        . 'Selesaikan print Cut Off 1 dan Cut Off 2 terlebih dahulu.';
-                }
+            if ($pendingCutoff !== null) {
+                return 'Kanban Cut Off ' . $group->cutoff . ' belum bisa diprint. '
+                    . 'Selesaikan print Cut Off 1 dan Cut Off 2 terlebih dahulu.';
             }
         }
 
@@ -688,11 +700,7 @@ class EkanbanShikakeService
 
         $query = DB::table('master_shikake')
             ->join('master_conveyor', 'master_shikake.conveyor_id', '=', 'master_conveyor.id')
-            // Kanban dari master yang sudah dihapus tetap harus bisa dicetak, jadi mesinnya ikut
-            // ditawarkan selama kanbannya masih ada.
-            ->where(fn ($q) => $q->whereNull('master_shikake.deleted_at')
-                ->orWhereExists(fn ($k) => $k->selectRaw('1')->from('assy_schedule_shikake')
-                    ->whereColumn('assy_schedule_shikake.master_shikake_id', 'master_shikake.id')))
+            ->whereNull('master_shikake.deleted_at')
             ->where('master_conveyor.master_area_id', $areaId)
             ->whereNotNull('master_shikake.machine')
             ->where('master_shikake.machine', '!=', '');
@@ -724,6 +732,7 @@ class EkanbanShikakeService
             ->leftJoin('master_shikake_dbl_crimp', 'master_shikake.id', '=', 'master_shikake_dbl_crimp.master_shikake_id')
             ->leftJoin('users', 'assy_schedule_shikake.last_printed_by', '=', 'users.id')
             ->where('assy_schedule.is_lock', '!=', 0)
+            ->whereNull('master_shikake.deleted_at')
             ->where('assy_schedule_shikake.is_printed', 1)
             ->select([
                 'assy_schedule_shikake.assy_schedule_id',
@@ -731,7 +740,7 @@ class EkanbanShikakeService
                 'master_shikake.process',
                 'master_shikake.machine',
                 'master_shikake.family',
-                DB::raw('MAX(assy_schedule_shikake.qty_kanban) as qty'), // lot saat generate, bukan master
+                'master_shikake.qty',
                 'master_shikake.sequence',
                 'master_conveyor.conveyor',
                 'assy_schedule.assy',
@@ -750,7 +759,6 @@ class EkanbanShikakeService
                 DB::raw('MAX(assy_schedule_shikake.last_printed_at) as last_printed_at'),
                 DB::raw('MAX(assy_schedule_shikake.print_count) as print_count'),
                 DB::raw('MAX(users.name) as printed_by'),
-                DB::raw('MAX(assy_schedule_shikake.snapshot_id) as snapshot_id'),
             ])
             ->groupBy([
                 'assy_schedule_shikake.assy_schedule_id',
@@ -855,7 +863,6 @@ class EkanbanShikakeService
         $start = (int) $request->input('start', 0);
         $length = (int) $request->input('length', 10);
         $data = $length == -1 ? $query->get() : $query->skip($start)->take($length)->get();
-        app(KanbanSnapshotService::class)->overlayShikakes($data);
 
         $result = [];
         foreach ($data as $index => $row) {
@@ -879,7 +886,6 @@ class EkanbanShikakeService
         $this->applyHistoryFilters($query, $request);
 
         $rows = $query->orderBy(DB::raw('MAX(assy_schedule_shikake.last_printed_at)'), 'desc')->get();
-        app(KanbanSnapshotService::class)->overlayShikakes($rows);
 
         return $rows->values()->map(function ($row, $index) {
             return $this->formatHistoryRow($row, $index + 1);

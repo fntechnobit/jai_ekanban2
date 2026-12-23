@@ -26,8 +26,6 @@ class AssyScheduleShikake extends Model
         'qty_kanban',
         'cutoff',
         'process',
-        'snapshot_id',
-        'generation_id',
     ];
 
     protected $casts = [

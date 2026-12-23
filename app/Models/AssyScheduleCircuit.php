@@ -27,8 +27,6 @@ class AssyScheduleCircuit extends Model
         'qty_listing',
         'qty_kanban',
         'cutoff',
-        'snapshot_id',
-        'generation_id',
     ];
     
     protected $casts = [

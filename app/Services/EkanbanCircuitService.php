@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\AssyScheduleCircuit;
 use Illuminate\Http\Request;
 use App\Support\CutoffPrintRule;
-use App\Support\GrupKanban;
 use App\Support\SameDay;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
@@ -64,7 +63,7 @@ class EkanbanCircuitService
             'master_circuit.shikake_code', // 2 - Shikake
             'master_conveyor.conveyor',    // 3 - CV
             'master_circuit.family',       // 4 - Family
-            'qty',                         // 5 - Qty (lot kanban saat generate)
+            'master_circuit.qty',          // 5 - Qty
             null,                          // 6 - Issue (not orderable)
             'master_circuit.sequence',     // 7 - Seq
             null,                          // 8 - Kanban (not orderable)
@@ -97,13 +96,10 @@ class EkanbanCircuitService
         }
 
         if (!$hasOrder) {
-            // Default: shift asc, cutoff asc, seq asc, tanggal asc, cv asc.
-            // Filter tanggal berupa range, tetapi urutan tetap seq terkecil dulu;
-            // tanggal hanya pemisah bila seq-nya sama.
+            // Default: shift asc, cutoff asc, seq asc, cv asc
             $query->orderBy('assy_schedule.shift', 'asc');
             $query->orderBy('cutoff', 'asc');
             $query->orderBy(DB::raw('CAST(master_circuit.sequence AS UNSIGNED)'), 'asc');
-            $query->orderBy('assy_schedule.schedule', 'asc');
             $query->orderBy('master_conveyor.conveyor', 'asc');
         }
 
@@ -118,13 +114,9 @@ class EkanbanCircuitService
             $data = $query->skip($start)->take($length)->get();
         }
 
-        // Tampilkan isi kanban sesuai salinan master saat generate.
-        app(KanbanSnapshotService::class)->overlayCircuits($data);
-
-        // Tanggal + shift (di dalam filter) yang CO1/CO2-nya belum selesai diprint -
-        // CO3 ke atas di tanggal/shift itu masih terkunci. Dihitung per tanggal +
-        // shift, sama seperti guard server getCutoffOrderViolation().
-        $gatedDates = $this->getGatedDates($request);
+        // Highest cut off whose kanban may be printed right now - a cut off only
+        // unlocks once every earlier cut off in the same scope is fully printed.
+        $maxPrintableCutoff = $this->getMaxPrintableCutoff($request);
 
         // Area yang mematikan aturan urutan cut off: kanbannya selalu boleh diprint.
         $ruleOffSchedules = CutoffPrintRule::scheduleIdsWithRuleOff(collect($data)->pluck('assy_schedule_id')->unique()->all());
@@ -133,9 +125,6 @@ class EkanbanCircuitService
         foreach ($data as $index => $row) {
             // New Group ID format: assyScheduleId-masterCircuitId
             $groupId = $row->assy_schedule_id . '-' . $row->master_circuit_id;
-            $maxPrintableCutoff = isset($gatedDates[self::gateKey($row->date, $row->shift)])
-                ? self::GATE_CUTOFF
-                : self::MAX_CUTOFF;
             $canPrint = (int) $row->cutoff <= $maxPrintableCutoff || isset($ruleOffSchedules[$row->assy_schedule_id]);
 
             $result[] = [
@@ -203,13 +192,11 @@ class EkanbanCircuitService
         }
 
         // Fetch ALL kanban records matching the group criteria
-        $circuits = DB::table('assy_schedule_circuit')
+        return DB::table('assy_schedule_circuit')
             ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
             ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
             ->join('master_circuit', 'assy_schedule_circuit.master_circuit_id', '=', 'master_circuit.id')
             ->leftJoin('listing_stage', 'assy_schedule.listing_id', '=', 'listing_stage.id')
-            // Jadwal dari saldo pindahan (listing sudah diarsip) membawa carline-nya sendiri.
-            ->leftJoin('saldo_pindahan', 'assy_schedule.saldo_pindahan_id', '=', 'saldo_pindahan.id')
             ->where('assy_schedule.is_lock', '!=', 0)
             ->where(function($query) use ($conditions) {
                 foreach ($conditions as $condition) {
@@ -223,7 +210,7 @@ class EkanbanCircuitService
                 'assy_schedule.*',
                 'assy_schedule.id as assy_schedule_id',
                 'master_conveyor.conveyor',
-                DB::raw('COALESCE(listing_stage.carline, saldo_pindahan.carline) as carline'),
+                'listing_stage.carline',
                 'master_circuit.id as circuit_id',
                 'master_circuit.type',
                 'master_circuit.cct_no',
@@ -259,13 +246,11 @@ class EkanbanCircuitService
                 'master_circuit.acc_2c',
                 'master_circuit.tube_2',
                 'master_circuit.mark_2',
-                // Must stay named "qty" and listed after assy_schedule.* above so it
-                // overrides assy_schedule.qty pulled in by the wildcard — the print
-                // ticket must show the per-kanban qty, not the schedule's total qty.
-                // Diambil dari qty_kanban (lot saat generate), BUKAN master_circuit.qty:
-                // bila lot di master diubah sesudah generate, tiket tetap sama dengan
-                // barcode-nya dan dengan saldo yang dihitung dari lot lama.
-                'assy_schedule_circuit.qty_kanban as qty',
+                // Must stay named "qty" (not aliased) and listed after assy_schedule.*
+                // above so it overrides assy_schedule.qty pulled in by the wildcard —
+                // the print ticket must show the per-kanban qty (master_circuit.qty),
+                // not the schedule's total qty.
+                'master_circuit.qty',
                 'master_circuit.address',
                 'master_circuit.ta',
                 'master_circuit.tb',
@@ -321,24 +306,17 @@ class EkanbanCircuitService
                 'assy_schedule_circuit.release_date',
                 'assy_schedule_circuit.qty_listing',
                 'assy_schedule_circuit.qty_kanban',
-                'assy_schedule_circuit.cutoff as kanban_cutoff',
-                'assy_schedule_circuit.snapshot_id',
+                'assy_schedule_circuit.cutoff as kanban_cutoff'
             ])
             // Match the print-machine listing's default order (shift, cutoff, sequence,
-            // tanggal, conveyor) so printed tickets come out in the same order shown on
-            // screen - previously ordered by cct_no/issue, which could scramble a bulk-print batch.
+            // conveyor) so printed tickets come out in the same order shown on screen -
+            // previously ordered by cct_no/issue, which could scramble a bulk-print batch.
             ->orderBy('assy_schedule.shift')
             ->orderBy('assy_schedule_circuit.cutoff')
             ->orderBy(DB::raw('CAST(master_circuit.sequence AS UNSIGNED)'))
-            ->orderBy('assy_schedule.schedule')
             ->orderBy('master_conveyor.conveyor')
             ->orderBy('assy_schedule_circuit.issue')
             ->get();
-
-        // Isi tiket mengikuti salinan master saat generate, bukan master sekarang.
-        app(KanbanSnapshotService::class)->overlayCircuits($circuits);
-
-        return $circuits;
     }
 
     /**
@@ -362,7 +340,7 @@ class EkanbanCircuitService
                 'master_circuit.to_store',
                 'master_circuit.machine',
                 'master_circuit.family',
-                DB::raw('MAX(assy_schedule_circuit.qty_kanban) as qty'), // lot saat generate, bukan master
+                'master_circuit.qty',
                 'master_conveyor.conveyor',
                 'master_circuit.sequence',
                 'assy_schedule.assy',
@@ -376,8 +354,7 @@ class EkanbanCircuitService
                 // Print status - MIN means all must be printed for group to be "printed"
                 DB::raw('MIN(assy_schedule_circuit.is_printed) as is_printed'),
                 DB::raw('MAX(assy_schedule_circuit.last_printed_at) as last_printed_at'),
-                DB::raw('MAX(assy_schedule_circuit.print_count) as print_count'),
-                DB::raw('MAX(assy_schedule_circuit.snapshot_id) as snapshot_id')
+                DB::raw('MAX(assy_schedule_circuit.print_count) as print_count')
             ])
             ->groupBy([
                 'assy_schedule_circuit.assy_schedule_id',
@@ -405,9 +382,16 @@ class EkanbanCircuitService
      */
     public function anyAlreadyPrinted(array $groupIds): bool
     {
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            if (GrupKanban::batasi(DB::table('assy_schedule_circuit'), 'assy_schedule_circuit', 'master_circuit_id', $pasangan)->where('is_printed', true)->exists()) {
-                return true;
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', $groupId, 2);
+            if (count($parts) === 2) {
+                $exists = AssyScheduleCircuit::where('assy_schedule_id', $parts[0])
+                    ->where('master_circuit_id', $parts[1])
+                    ->where('is_printed', true)
+                    ->exists();
+                if ($exists) {
+                    return true;
+                }
             }
         }
 
@@ -420,29 +404,26 @@ class EkanbanCircuitService
      */
     public function markAsPrinted(array $groupIds, $userId, bool $onlyUnprinted = false): int
     {
-        // Id dikumpulkan dulu, lalu satu UPDATE lewat PRIMARY KEY dengan urutan tetap. UPDATE per
-        // grup memakai irisan dua index (jadwal dan master) dan mengunci ribuan baris milik grup
-        // lain, sehingga beberapa PC yang selesai mencetak bersamaan saling mengunci (deadlock).
-        $ids = [];
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            // SEMUA baris kanban di grup-grup ini
-            array_push($ids, ...GrupKanban::batasi(DB::table('assy_schedule_circuit'), 'assy_schedule_circuit', 'master_circuit_id', $pasangan)
-                // Tandai manual: baris yang sudah printed tidak disentuh (print_count tetap)
-                ->when($onlyUnprinted, fn ($q) => $q->where('is_printed', 0))
-                ->pluck('id'));
-        }
-        sort($ids);
-
         $updated = 0;
-        foreach (array_chunk(array_unique($ids), 500) as $potong) {
-            $updated += AssyScheduleCircuit::whereIn('id', $potong)
-                ->when($onlyUnprinted, fn ($q) => $q->where('is_printed', 0))
-                ->update([
-                    'is_printed' => true,
-                    'last_printed_at' => now(),
-                    'last_printed_by' => $userId,
-                    'print_count' => DB::raw('print_count + 1')
-                ]);
+
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', $groupId, 2);
+            if (count($parts) === 2) {
+                $assyScheduleId = $parts[0];
+                $masterCircuitId = $parts[1];
+                
+                // Update ALL kanban rows in this group
+                $updated += AssyScheduleCircuit::where('assy_schedule_id', $assyScheduleId)
+                    ->where('master_circuit_id', $masterCircuitId)
+                    // Tandai manual: baris yang sudah printed tidak disentuh (print_count tetap)
+                    ->when($onlyUnprinted, fn ($q) => $q->where('is_printed', 0))
+                    ->update([
+                        'is_printed' => true,
+                        'last_printed_at' => now(),
+                        'last_printed_by' => $userId,
+                        'print_count' => DB::raw('print_count + 1')
+                    ]);
+            }
         }
 
         return $updated;
@@ -457,31 +438,52 @@ class EkanbanCircuitService
      */
     public function verifyPrinted(array $groupIds): array
     {
-        $hasil = ['groups' => 0, 'groups_found' => 0, 'rows' => 0, 'unprinted_rows' => 0, 'missing_groups' => []];
-
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            $rows = GrupKanban::batasi(DB::table('assy_schedule_circuit'), 'assy_schedule_circuit', 'master_circuit_id', $pasangan)
-                ->select([
-                    'assy_schedule_id',
-                    'master_circuit_id',
-                    DB::raw('COUNT(*) as row_count'),
-                    DB::raw('SUM(CASE WHEN is_printed = 1 THEN 0 ELSE 1 END) as unprinted_count'),
-                ])
-                ->groupBy('assy_schedule_id', 'master_circuit_id')
-                ->get();
-
-            $hasil['groups'] += count($pasangan);
-            $hasil['groups_found'] += $rows->count();
-            $hasil['rows'] += (int) $rows->sum('row_count');
-            $hasil['unprinted_rows'] += (int) $rows->sum('unprinted_count');
-
-            foreach ($rows as $row) {
-                unset($pasangan[$row->assy_schedule_id . '-' . $row->master_circuit_id]);
+        $pairs = [];
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', trim($groupId), 2);
+            if (count($parts) === 2) {
+                $pairs[$parts[0] . '-' . $parts[1]] = [(int) $parts[0], (int) $parts[1]];
             }
-            array_push($hasil['missing_groups'], ...array_keys($pasangan));
         }
 
-        return $hasil;
+        if (!$pairs) {
+            return ['groups' => 0, 'groups_found' => 0, 'rows' => 0, 'unprinted_rows' => 0, 'missing_groups' => []];
+        }
+
+        $rows = DB::table('assy_schedule_circuit')
+            ->where(function ($q) use ($pairs) {
+                foreach ($pairs as [$scheduleId, $masterId]) {
+                    $q->orWhere(function ($w) use ($scheduleId, $masterId) {
+                        $w->where('assy_schedule_id', $scheduleId)
+                            ->where('master_circuit_id', $masterId);
+                    });
+                }
+            })
+            ->select([
+                'assy_schedule_id',
+                'master_circuit_id',
+                DB::raw('COUNT(*) as row_count'),
+                DB::raw('SUM(CASE WHEN is_printed = 1 THEN 0 ELSE 1 END) as unprinted_count'),
+            ])
+            ->groupBy('assy_schedule_id', 'master_circuit_id')
+            ->get();
+
+        $found = [];
+        $rowTotal = 0;
+        $unprinted = 0;
+        foreach ($rows as $row) {
+            $found[$row->assy_schedule_id . '-' . $row->master_circuit_id] = true;
+            $rowTotal += (int) $row->row_count;
+            $unprinted += (int) $row->unprinted_count;
+        }
+
+        return [
+            'groups' => count($pairs),
+            'groups_found' => count($found),
+            'rows' => $rowTotal,
+            'unprinted_rows' => $unprinted,
+            'missing_groups' => array_values(array_diff(array_keys($pairs), array_keys($found))),
+        ];
     }
 
     /**
@@ -491,16 +493,9 @@ class EkanbanCircuitService
     {
         $this->applyScopeFilters($query, $request);
 
-        // Cut off filter - multi pilihan, dikirim dipisah koma ("1,3,5");
-        // satu nilai ("3") tetap diterima. Kosong = semua cut off.
+        // Cut off filter
         if ($request->filled('cutoff')) {
-            $cutoffs = array_values(array_intersect(
-                array_map('intval', explode(',', (string) $request->input('cutoff'))),
-                range(1, self::MAX_CUTOFF)
-            ));
-            if ($cutoffs) {
-                $query->whereIn('assy_schedule_circuit.cutoff', $cutoffs);
-            }
+            $query->where('assy_schedule_circuit.cutoff', $request->cutoff);
         }
 
         // Print status filter - use HAVING with MIN for group-level check
@@ -565,35 +560,14 @@ class EkanbanCircuitService
             $query->where('master_conveyor.master_area_id', $request->area_id);
         }
 
-        // Range tanggal (date_start..date_end). Parameter lama "date" (satu
-        // tanggal) tetap diterima. Rentang [start 00:00, end+1 00:00) supaya index
-        // pada assy_schedule.schedule tetap terpakai (lihat SameDay).
-        $dateStart = $this->parseDate($request->input('date_start', $request->input('date')));
-        if ($dateStart) {
-            $dateEnd = $this->parseDate($request->input('date_end')) ?? $dateStart->copy();
-            if ($dateEnd->lt($dateStart)) {
-                [$dateStart, $dateEnd] = [$dateEnd, $dateStart];
-            }
-            $query->where('assy_schedule.schedule', '>=', $dateStart->toDateTimeString())
-                ->where('assy_schedule.schedule', '<', $dateEnd->copy()->addDay()->toDateTimeString());
+        // Single date filter
+        if ($request->filled('date')) {
+            SameDay::where($query, 'assy_schedule.schedule', $request->date);
         }
 
-        // "all" = Semua Shift
-        if ($request->filled('shift') && $request->shift !== 'all') {
+        if ($request->filled('shift')) {
             $query->where('assy_schedule.shift', $request->shift);
         }
-    }
-
-    /** Tanggal 'Y-m-d' dari filter jadi awal hari; null bila kosong/tidak valid. */
-    private function parseDate($value): ?Carbon
-    {
-        $value = is_string($value) ? trim($value) : '';
-        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m)
-            || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
-            return null;
-        }
-
-        return Carbon::createFromFormat('Y-m-d', $value)->startOfDay();
     }
 
     /**
@@ -601,12 +575,8 @@ class EkanbanCircuitService
      * only unlock once every CO1/CO2 kanban in the same scope
      * (machine + type + area + date + shift) has been printed - and then they
      * unlock together, not one cut off at a time.
-     *
-     * Filter tanggal berupa range dan shift boleh "Semua Shift", jadi aturan
-     * dievaluasi per tanggal + shift: kembalikan ['Y-m-d|shift' => true] untuk
-     * tanggal/shift yang masih punya CO1/CO2 belum diprint.
      */
-    public function getGatedDates(Request $request): array
+    public function getMaxPrintableCutoff(Request $request): int
     {
         $query = DB::table('assy_schedule_circuit')
             ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
@@ -620,17 +590,8 @@ class EkanbanCircuitService
 
         $this->applyScopeFilters($query, $request);
 
-        // Satu saja kanban CO1/CO2 yang belum diprint sudah menahan CO3 ke atas
-        // di tanggal + shift yang sama.
-        return $query->selectRaw('DISTINCT DATE(assy_schedule.schedule) as d, assy_schedule.shift as s')
-            ->get()
-            ->mapWithKeys(fn ($r) => [self::gateKey($r->d, $r->s) => true])
-            ->all();
-    }
-
-    private static function gateKey($date, $shift): string
-    {
-        return Carbon::parse($date)->toDateString() . '|' . $shift;
+        // Satu saja kanban CO1/CO2 yang belum diprint sudah menahan CO3 ke atas.
+        return $query->exists() ? self::GATE_CUTOFF : self::MAX_CUTOFF;
     }
 
     /**
@@ -645,20 +606,19 @@ class EkanbanCircuitService
      */
     public function getCutoffOrderViolation(array $groupIds): ?string
     {
-        // Pemeriksaan CO1/CO2 yang belum diprint cukup sekali per lingkup, bukan per kanban.
-        $tertahan = [];
+        foreach ($groupIds as $groupId) {
+            $parts = explode('-', $groupId, 2);
+            if (count($parts) !== 2) {
+                continue;
+            }
 
-        foreach (GrupKanban::potong($groupIds) as $pasangan) {
-            $grup = GrupKanban::batasi(
-                DB::table('assy_schedule_circuit')
-                    ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
-                    ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
-                    ->join('master_circuit', 'assy_schedule_circuit.master_circuit_id', '=', 'master_circuit.id'),
-                'assy_schedule_circuit', 'master_circuit_id', $pasangan
-            )
+            $group = DB::table('assy_schedule_circuit')
+                ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
+                ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
+                ->join('master_circuit', 'assy_schedule_circuit.master_circuit_id', '=', 'master_circuit.id')
+                ->where('assy_schedule_circuit.assy_schedule_id', $parts[0])
+                ->where('assy_schedule_circuit.master_circuit_id', $parts[1])
                 ->select([
-                    'assy_schedule_circuit.assy_schedule_id',
-                    'assy_schedule_circuit.master_circuit_id',
                     'assy_schedule.schedule',
                     'assy_schedule.shift',
                     'master_conveyor.master_area_id',
@@ -666,41 +626,40 @@ class EkanbanCircuitService
                     'master_circuit.type',
                     DB::raw('MAX(assy_schedule_circuit.cutoff) as cutoff'),
                 ])
-                ->groupBy('assy_schedule_circuit.assy_schedule_id', 'assy_schedule_circuit.master_circuit_id', 'assy_schedule.schedule', 'assy_schedule.shift',
-                    'master_conveyor.master_area_id', 'master_circuit.machine', 'master_circuit.type')
-                ->get()
-                ->keyBy(fn ($r) => $r->assy_schedule_id . '-' . $r->master_circuit_id);
+                ->groupBy('assy_schedule.schedule', 'assy_schedule.shift', 'master_conveyor.master_area_id', 'master_circuit.machine', 'master_circuit.type')
+                ->first();
 
-            foreach (array_keys($pasangan) as $kunci) {
-                $group = $grup->get($kunci);
+            if (!$group || $group->cutoff === null) {
+                continue;
+            }
 
-                // CO1 dan CO2 tidak pernah terkunci.
-                if (!$group || $group->cutoff === null || (int) $group->cutoff <= self::GATE_CUTOFF) {
-                    continue;
-                }
+            // CO1 dan CO2 tidak pernah terkunci.
+            if ((int) $group->cutoff <= self::GATE_CUTOFF) {
+                continue;
+            }
 
-                $lingkup = implode('|', [$group->schedule, $group->shift, $group->master_area_id, $group->machine, $group->type]);
+            // Area yang mematikan aturan (Master Area) bebas print cut off berapa pun.
+            if (!CutoffPrintRule::isOnForArea($group->master_area_id)) {
+                continue;
+            }
 
-                // Area yang mematikan aturan (Master Area) bebas print cut off berapa pun.
-                $tertahan[$lingkup] ??= CutoffPrintRule::isOnForArea($group->master_area_id)
-                    && DB::table('assy_schedule_circuit')
-                        ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
-                        ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
-                        ->join('master_circuit', 'assy_schedule_circuit.master_circuit_id', '=', 'master_circuit.id')
-                        ->where('assy_schedule.is_lock', '!=', 0)
-                        ->where(fn ($q) => SameDay::where($q, 'assy_schedule.schedule', $group->schedule))
-                        ->where('assy_schedule.shift', $group->shift)
-                        ->where('master_conveyor.master_area_id', $group->master_area_id)
-                        ->where('master_circuit.machine', $group->machine)
-                        ->where('master_circuit.type', $group->type)
-                        ->where('assy_schedule_circuit.is_printed', 0)
-                        ->where('assy_schedule_circuit.cutoff', '<=', self::GATE_CUTOFF)
-                        ->exists();
+            $pendingCutoff = DB::table('assy_schedule_circuit')
+                ->join('assy_schedule', 'assy_schedule_circuit.assy_schedule_id', '=', 'assy_schedule.id')
+                ->join('master_conveyor', 'assy_schedule.conveyor_id', '=', 'master_conveyor.id')
+                ->join('master_circuit', 'assy_schedule_circuit.master_circuit_id', '=', 'master_circuit.id')
+                ->where('assy_schedule.is_lock', '!=', 0)
+                ->where(fn ($q) => SameDay::where($q, 'assy_schedule.schedule', $group->schedule))
+                ->where('assy_schedule.shift', $group->shift)
+                ->where('master_conveyor.master_area_id', $group->master_area_id)
+                ->where('master_circuit.machine', $group->machine)
+                ->where('master_circuit.type', $group->type)
+                ->where('assy_schedule_circuit.is_printed', 0)
+                ->where('assy_schedule_circuit.cutoff', '<=', self::GATE_CUTOFF)
+                ->min('assy_schedule_circuit.cutoff');
 
-                if ($tertahan[$lingkup]) {
-                    return 'Kanban Cut Off ' . $group->cutoff . ' belum bisa diprint. '
-                        . 'Selesaikan print Cut Off 1 dan Cut Off 2 terlebih dahulu.';
-                }
+            if ($pendingCutoff !== null) {
+                return 'Kanban Cut Off ' . $group->cutoff . ' belum bisa diprint. '
+                    . 'Selesaikan print Cut Off 1 dan Cut Off 2 terlebih dahulu.';
             }
         }
 
@@ -720,11 +679,7 @@ class EkanbanCircuitService
 
         $query = DB::table('master_circuit')
             ->join('master_conveyor', 'master_circuit.conveyor_id', '=', 'master_conveyor.id')
-            // Kanban dari master yang sudah dihapus tetap harus bisa dicetak, jadi mesinnya ikut
-            // ditawarkan selama kanbannya masih ada.
-            ->where(fn ($q) => $q->whereNull('master_circuit.deleted_at')
-                ->orWhereExists(fn ($k) => $k->selectRaw('1')->from('assy_schedule_circuit')
-                    ->whereColumn('assy_schedule_circuit.master_circuit_id', 'master_circuit.id')))
+            ->whereNull('master_circuit.deleted_at')
             ->where('master_conveyor.master_area_id', $areaId)
             ->whereNotNull('master_circuit.machine')
             ->where('master_circuit.machine', '!=', '');
@@ -764,7 +719,7 @@ class EkanbanCircuitService
                 'master_circuit.to_store',
                 'master_circuit.machine',
                 'master_circuit.family',
-                DB::raw('MAX(assy_schedule_circuit.qty_kanban) as qty'), // lot saat generate, bukan master
+                'master_circuit.qty',
                 'master_conveyor.conveyor',
                 'master_circuit.sequence',
                 'assy_schedule.assy',
@@ -776,7 +731,6 @@ class EkanbanCircuitService
                 DB::raw('MAX(assy_schedule_circuit.last_printed_at) as last_printed_at'),
                 DB::raw('MAX(assy_schedule_circuit.print_count) as print_count'),
                 DB::raw('MAX(users.name) as printed_by'),
-                DB::raw('MAX(assy_schedule_circuit.snapshot_id) as snapshot_id'),
             ])
             ->groupBy([
                 'assy_schedule_circuit.assy_schedule_id',
@@ -881,7 +835,6 @@ class EkanbanCircuitService
         $start = (int) $request->input('start', 0);
         $length = (int) $request->input('length', 10);
         $data = $length == -1 ? $query->get() : $query->skip($start)->take($length)->get();
-        app(KanbanSnapshotService::class)->overlayCircuits($data);
 
         $result = [];
         foreach ($data as $index => $row) {
@@ -905,7 +858,6 @@ class EkanbanCircuitService
         $this->applyHistoryFilters($query, $request);
 
         $rows = $query->orderBy(DB::raw('MAX(assy_schedule_circuit.last_printed_at)'), 'desc')->get();
-        app(KanbanSnapshotService::class)->overlayCircuits($rows);
 
         return $rows->values()->map(function ($row, $index) {
             return $this->formatHistoryRow($row, $index + 1);

@@ -7,7 +7,7 @@
 @include('schedule.ekanban_circuit.partials.ticket_special_style')
 
 @foreach($circuits as $circuit)
-<div class="ticket special-print-wrapper" data-group-id="{{ $circuit->assy_schedule_id }}-{{ $circuit->circuit_id }}" data-orientation="landscape">
+<div class="ticket special-print-wrapper" data-orientation="landscape">
     <div class="ticket-special-print">
         <table class="rows-14-40">
             <colgroup>

@@ -6,7 +6,6 @@ use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use App\Models\Menu;
 use App\Models\GroupMenuAccess;
-use App\Models\UserGroup;
 
 class MenuSeeder extends Seeder
 {
@@ -129,27 +128,8 @@ class MenuSeeder extends Seeder
                 'order'     => 2,
                 'is_active' => true,
             ],
-            [
-                'code'      => 'generate_kanban',
-                'name'      => 'Generate Kanban',
-                'url'       => '/schedule/generate-kanban',
-                'icon'      => 'fa-solid fa-layer-group',
-                'parent_id' => $scheduleMenu->id,
-                'order'     => 4,
-                'is_active' => true,
-            ],
         ];
         $this->upsertSubmenus($scheduleSubmenus);
-
-        // Generate Kanban: Generate dan Batal untuk Super Admin dan Admin, jadi grup Admin
-        // juga harus bisa membuka halamannya (lihat migrasi add_generate_kanban_menu).
-        $generateMenu = Menu::where('code', 'generate_kanban')->first();
-        foreach (UserGroup::whereIn('name', ['Super Admin', 'Admin'])->pluck('id') as $groupId) {
-            GroupMenuAccess::firstOrCreate(
-                ['group_id' => $groupId, 'menu_id' => $generateMenu->id],
-                ['can_create' => true, 'can_read' => true, 'can_update' => true, 'can_delete' => true]
-            );
-        }
 
         // ── Step 4: eKanban Print submenus ───────────────────────────────────────────
         // Print Cutting first (order 1), Print Shikake second (order 2)

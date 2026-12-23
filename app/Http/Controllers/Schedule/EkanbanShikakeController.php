@@ -11,7 +11,6 @@ use App\Enums\ProcessType;
 use App\Services\EkanbanShikakeService;
 use App\Helpers\BarcodeHelper;
 use App\Helpers\ExcelExportHelper;
-use App\Support\PrintBerjalan;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -164,16 +163,7 @@ class EkanbanShikakeController extends Controller
                 ], empty($verify['missing_groups']) ? 500 : 404);
             }
 
-            PrintBerjalan::lepas('shikake', $ids);
-
             return response()->json(['ok' => true, 'verify' => $verify]);
-        }
-
-        // Print batal sebelum ada tiket yang dikirim: layar lain boleh langsung mencetaknya.
-        if ($request->boolean('lepas')) {
-            PrintBerjalan::lepas('shikake', $ids, substr((string) $request->input('layar', ''), 0, 40));
-
-            return response()->json(['ok' => true]);
         }
 
         // Only admins may reprint a kanban that has already been printed before
@@ -197,48 +187,6 @@ class EkanbanShikakeController extends Controller
         // If check_only flag is set, this is just an authorization pre-check
         // (used by the client before running the physical QZ Tray print job)
         if ($request->boolean('check_only')) {
-            // Sejak titik ini tiket bisa keluar kapan saja, padahal status printed baru disimpan
-            // sesudahnya: unverify dan batal generate harus menunggu, dan layar lain diperingatkan.
-            // Halaman yang dibuka sebelum versi ini tidak mengirim "layar" dan tidak bisa menjawab
-            // peringatan, jadi langsung diizinkan.
-            $layar   = substr((string) $request->input('layar', ''), 0, 40);
-            $bentrok = PrintBerjalan::mulai('shikake', $ids, $layar, $layar === '' || $request->boolean('paksa'));
-            if ($bentrok) {
-                return response()->json([
-                    'ok' => false,
-                    'sedang_dicetak' => true,
-                    'message' => $bentrok['jumlah'] . ' dari ' . count($ids) . ' kanban yang dicentang sedang dicetak dari layar atau PC lain '
-                        . 'sejak pukul ' . $bentrok['sejak'] . ' (atau terputus di sana). Kalau dicetak juga dari sini, tiketnya bisa keluar dua kali.',
-                ], 409);
-            }
-
-            // Jadwalnya disusun ulang sesudah daftar dimuat: tiketnya tidak akan ada di hasil cetak,
-            // sedangkan status seluruh batch gagal tersimpan. Ditolak sebelum ada yang dicetak.
-            $cek    = $this->ekanbanShikakeService->verifyPrinted($ids);
-            $hilang = $cek['missing_groups'];
-            if ($hilang) {
-                PrintBerjalan::lepas('shikake', $ids, $layar);
-
-                return response()->json([
-                    'ok' => false,
-                    'muat_ulang' => true,
-                    'message' => count($hilang) . ' dari ' . count($ids) . ' kanban yang dicentang sudah tidak ada karena jadwalnya disusun ulang. '
-                        . 'Belum ada yang dicetak. Daftar dimuat ulang; centang lagi lalu print.',
-                ], 409);
-            }
-
-            // Layar lain bisa selesai mencetaknya sesudah pemeriksaan pertama di atas.
-            if (!Auth::user()->isAdmin() && $cek['unprinted_rows'] < $cek['rows']) {
-                PrintBerjalan::lepas('shikake', $ids, $layar);
-
-                return response()->json([
-                    'ok' => false,
-                    'muat_ulang' => true,
-                    'message' => 'Sebagian kanban yang dicentang baru saja selesai dicetak dari layar lain. Belum ada yang dicetak dari sini. '
-                        . 'Daftar dimuat ulang; centang lagi lalu print.',
-                ], 409);
-            }
-
             return response()->json(['ok' => true]);
         }
 
@@ -247,7 +195,7 @@ class EkanbanShikakeController extends Controller
         // tombol "Preview"-nya jadi mengubah kanban menjadi printed tanpa kertas.
         // Status printed sekarang hanya disimpan lewat mark_only (sesudah tiket
         // terkirim ke printer) atau tombol "Tandai Sudah Print". Tiket diambil
-        // lewat print-preview, yang tidak mengubah apa pun.
+        // lewat GET print-preview, yang tidak mengubah apa pun.
         Log::warning('EkanbanShikake print ditolak: permintaan tanpa check_only/mark_only', [
             'group_ids' => $ids,
             'user_id' => Auth::id(),
@@ -288,17 +236,11 @@ class EkanbanShikakeController extends Controller
             
             $template = $templateMap[$process] ?? 'schedule.ekanban_shikake.print_ticket_generic';
             
-            // Dibungkus per kanban dengan group id-nya: halaman print mengirim tiket
-            // ke printer per kanban dan menyimpan status printed tiap kanban begitu
-            // tiketnya terkirim, jadi tiap tiket harus tahu milik kanban mana.
-            $groupId = e($shikake->assy_schedule_id . '-' . $shikake->shikake_id);
-            $htmlParts[] = '<div class="print-group" data-group-id="' . $groupId . '">'
-                . view($template, [
-                    'shikake' => $shikake,
-                    'processData' => $processData,
-                    'mode' => $mode
-                ])->render()
-                . '</div>';
+            $htmlParts[] = view($template, [
+                'shikake' => $shikake,
+                'processData' => $processData,
+                'mode' => $mode
+            ])->render();
         }
         
         return '<div id="print_stack_ajax">' . implode('', $htmlParts) . '</div>';
@@ -310,9 +252,8 @@ class EkanbanShikakeController extends Controller
     private function generateShikakeBarcodes($shikake, $processData, $process)
     {
         // QR code for barcode_kanban (common for all processes)
-        // Unik per kanban -> data URI tanpa file (lihat BarcodeHelper::generateQRCodeInline)
         if (!empty($shikake->barcode_kanban)) {
-            $shikake->qr_code_path = BarcodeHelper::generateQRCodeInline($shikake->barcode_kanban);
+            $shikake->qr_code_path = BarcodeHelper::generateQRCodeCached($shikake->barcode_kanban, 'shikake');
         }
         
         // Process-specific barcodes

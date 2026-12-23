@@ -59,17 +59,13 @@ class SirepCheckCommand extends Command
             ->filter()
             ->unique();
 
-        // Nama yang dikirim ke SIREP: nama SIREP yang tercatat, atau nama lokal.
-        $sirepNameSql = "TRIM(COALESCE(NULLIF(TRIM(sirep_conveyor_code), ''), conveyor))";
-
-        $localNames = MasterConveyor::withoutGlobalScope('restrictedByArea')
-            ->selectRaw("{$sirepNameSql} as nama")
-            ->pluck('nama')
+        $localNames = MasterConveyor::pluck('conveyor')
+            ->map(fn ($n) => trim((string) $n))
             ->filter()
             ->unique();
 
         $this->line('   Conveyor di API SIREP : ' . $apiNames->count());
-        $this->line('   Conveyor di master    : ' . $localNames->count() . ' (dicocokkan lewat Nama di SIREP)');
+        $this->line('   Conveyor di master    : ' . $localNames->count());
 
         $onlyApi   = $apiNames->diff($localNames);
         $onlyLocal = $localNames->diff($apiNames);
@@ -92,11 +88,9 @@ class SirepCheckCommand extends Command
         if ($withCapacity->isNotEmpty()) {
             $this->newLine();
             $this->line('   Kapasitas dari SIREP (pembanding master lokal):');
-            $rows = $withCapacity->take(10)->map(function ($c) use ($sirepNameSql) {
+            $rows = $withCapacity->take(10)->map(function ($c) use ($localNames) {
                 $name  = trim((string) ($c['name'] ?? ''));
-                $local = MasterConveyor::withoutGlobalScope('restrictedByArea')
-                    ->whereRaw("{$sirepNameSql} = ?", [$name])
-                    ->first();
+                $local = MasterConveyor::whereRaw('TRIM(conveyor) = ?', [$name])->first();
 
                 return [
                     $name,

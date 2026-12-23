@@ -44,11 +44,9 @@
                             <i class="fa-solid fa-gear"></i> Generate
                         </button>
                     @endif
-                    @if(auth()->user()->isAdmin())
-                        <button type="button" class="btn btn-danger btn-sm" id="btn-reset-balance" title="Reset All Kanban Balance">
-                            <i class="fa-solid fa-triangle-exclamation"></i> Reset Balance
-                        </button>
-                    @endif
+                    <button type="button" class="btn btn-danger btn-sm" id="btn-reset-balance" title="Reset All Kanban Balance">
+                        <i class="fa-solid fa-triangle-exclamation"></i> Reset Balance
+                    </button>
                 </div>
             </div>
         </div>
@@ -243,8 +241,8 @@
                     <div class="form-check">
                         <input class="form-check-input reset-mode-radio" type="radio" name="reset_mode" id="reset-mode-full" value="full" checked>
                         <label class="form-check-label" for="reset-mode-full">
-                            <strong>Reset Penuh</strong> &mdash; nol-kan saldo, <strong>hapus semua kanban</strong>, dan <strong>unverify</strong> semua jadwal. Ditolak bila ada kanban yang sudah tercetak.
-                            <span class="d-block form-text text-danger">Jangan dipakai pada conveyor yang sedang produksi: jadwal berjalan ikut terbuka, dan jadwal bertanggal lampau tidak bisa diverifikasi ulang.</span>
+                            <strong>Reset Penuh</strong> &mdash; nol-kan saldo, <strong>hapus semua kanban termasuk yang sudah tercetak</strong>, dan <strong>unverify</strong> semua jadwal.
+                            <span class="d-block form-text text-danger">Jangan dipakai pada conveyor yang sedang produksi: riwayat cetak hilang dan jadwal berjalan ikut terbuka. Jadwal bertanggal lampau tidak bisa diverifikasi ulang.</span>
                         </label>
                     </div>
                     <div class="form-check">

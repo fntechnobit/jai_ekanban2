@@ -11,17 +11,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Ini adalah perilaku asli jai_ekanban, dipertahankan sebagai jalur cadangan.
  * Aktif bila config `sirep.listing_source` bernilai 'db'.
- *
- * Seperti ApiListingSource: pemanggil dan hasil memakai nama conveyor lokal,
- * database SIREP dicari dengan nama SIREP-nya (lihat ConveyorNameMap).
  */
 class DbListingSource implements ListingSourceInterface
 {
-    public function __construct(
-        private readonly ConveyorNameMap $names,
-    ) {
-    }
-
     public function name(): string
     {
         return 'db';
@@ -54,7 +46,7 @@ class DbListingSource implements ListingSourceInterface
         $query = Listing::whereBetween('time', [$from, $to]);
 
         if ($conveyorCodes !== []) {
-            $query->whereIn('cv', array_values(array_unique($this->names->toSirep($conveyorCodes))));
+            $query->whereIn('cv', $conveyorCodes);
         }
 
         // Urutan id_listing menentukan urutan alokasi FIFO ke cutoff CO1–CO5.
@@ -63,7 +55,7 @@ class DbListingSource implements ListingSourceInterface
         $rows = $listings->map(fn ($listing) => [
             'id_listing'        => (int) $listing->id_listing,
             'listing_date_time' => Carbon::parse($listing->time)->format('Y-m-d H:i:s'),
-            'conveyor'          => $this->names->toLocal((string) ($listing->cv ?? '')),
+            'conveyor'          => trim((string) ($listing->cv ?? '')),
             'shift'             => (int) ($listing->shift ?? 0),
             'assycode'          => trim((string) ($listing->assycode ?? '')),
             'assy'              => trim((string) ($listing->assy ?? '')),

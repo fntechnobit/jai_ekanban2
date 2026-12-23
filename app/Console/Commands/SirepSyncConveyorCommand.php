@@ -6,9 +6,8 @@ use App\Services\SirepConveyorSyncService;
 use Illuminate\Console\Command;
 
 /**
- * Perbarui kapasitas dan nama SIREP conveyor yang sudah ada dari API SIREP. Nama lokal
- * dan status aktif tidak diubah; conveyor yang baru di SIREP hanya ditampilkan, dan
- * ditambahkan dari halaman Master Conveyor.
+ * Samakan daftar conveyor dengan API SIREP: tambah yang baru, perbarui yang ada,
+ * nonaktifkan yang sudah tidak dikirim API.
  *
  * Aturan dan pencocokannya ada di SirepConveyorSyncService, dipakai bersama tombol
  * Sync di layar Master Conveyor supaya keduanya tidak pernah berbeda hasil.
@@ -21,7 +20,7 @@ class SirepSyncConveyorCommand extends Command
     protected $signature = 'sirep:sync-conveyor
                             {--apply : Tulis perubahan ke master_conveyor (tanpa ini hanya pratinjau)}';
 
-    protected $description = 'Perbarui kapasitas dan nama SIREP conveyor dari API SIREP (daftar dan nama lokal tidak diubah)';
+    protected $description = 'Samakan daftar & kapasitas conveyor dengan API SIREP';
 
     public function handle(SirepConveyorSyncService $syncer): int
     {

@@ -3,23 +3,19 @@
 namespace App\Http\Controllers\Schedule;
 
 use App\Http\Controllers\Controller;
-use App\Models\ArsipLog;
 use App\Models\AssySchedule;
 use App\Models\AssyScheduleCircuit;
 use App\Models\AssyScheduleShikake;
 use App\Models\KanbanBalanceCircuit;
 use App\Models\KanbanBalanceShikake;
-use App\Models\KanbanGeneration;
 use App\Models\KanbanGenerationLog;
 use App\Models\MasterConveyor;
 use App\Services\Schedule\AssyMasterChecker;
 use App\Services\ScheduleVerificationService;
-use App\Support\PrintBerjalan;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Yajra\DataTables\Facades\DataTables;
 use Carbon\Carbon;
 
@@ -155,16 +151,6 @@ class ScheduleVerificationController extends Controller
                 }
                 if ($schedule->is_lock == 1) {
                     $badge = '<span class="badge bg-success">Verified</span>';
-
-                    if (!empty($schedule->belum_terjadwal)) {
-                        $pcs   = number_format($schedule->belum_terjadwal);
-                        $title = "{$pcs} pcs listing hari ini belum punya kanban: listingnya bertambah sesudah semua shift diverifikasi, "
-                            . 'atau qty-nya dikurangi saat verifikasi. Bila memang harus diproduksi dan kanban shift ini belum dicetak: '
-                            . "unverify lalu Generate. Bila sudah dicetak: masukkan {$pcs} pcs itu lewat Listing Manual di hari berikutnya, "
-                            . 'dan peringatan ini hilang sendiri.';
-                        $badge .= ' <span class="badge bg-danger" title="' . e($title) . '">'
-                            . '<i class="fa-solid fa-triangle-exclamation"></i> ' . $pcs . ' pcs belum terjadwal</span>';
-                    }
 
                     if (!empty($schedule->listing_changed_after_verify)) {
                         $title = 'Listing hari ini berubah setelah shift ini diverifikasi (perubahan terakhir '
@@ -394,12 +380,7 @@ class ScheduleVerificationController extends Controller
 
         if (!$result['success']) {
             // Listing berubah: bukan kegagalan server — layar harus memuat ulang jadwal terbaru.
-            // Kanban sudah tercetak: permintaan ditolak, bukan kegagalan server.
-            $status = match ($result['code'] ?? null) {
-                ScheduleVerificationService::LISTING_CHANGED => 409,
-                ScheduleVerificationService::PRINTED_KANBAN  => 422,
-                default                                      => 500,
-            };
+            $status = ($result['code'] ?? null) === ScheduleVerificationService::LISTING_CHANGED ? 409 : 500;
 
             return response()->json($result, $status);
         }
@@ -408,8 +389,7 @@ class ScheduleVerificationController extends Controller
     }
 
     /**
-     * Preview unverify impact - show which transferred items will be restored or lost,
-     * and whether the shift already has printed kanbans (only admin may continue).
+     * Preview unverify impact - show which transferred items will be restored or lost.
      */
     public function previewUnverify(Request $request)
     {
@@ -425,8 +405,6 @@ class ScheduleVerificationController extends Controller
             $request->input('shift')
         );
 
-        $result['can_force_printed'] = Auth::user()->isAdmin();
-
         return response()->json($result);
     }
 
@@ -441,22 +419,14 @@ class ScheduleVerificationController extends Controller
             'shift' => 'required|integer',
         ]);
 
-        // Unverify shift yang kanbannya sudah tercetak: hanya admin, dan hanya bila layar
-        // mengirim tanda bahwa peringatannya sudah dikonfirmasi. Operator ditolak service.
-        $allowPrinted = Auth::user()->isAdmin()
-            && filter_var($request->input('allow_printed', false), FILTER_VALIDATE_BOOLEAN);
-
         $result = $this->scheduleVerificationService->unverifySchedule(
             $request->input('conveyor_id'),
             $request->input('date'),
-            $request->input('shift'),
-            $allowPrinted
+            $request->input('shift')
         );
 
         if (!$result['success']) {
-            $status = ($result['code'] ?? null) === ScheduleVerificationService::PRINTED_KANBAN ? 422 : 500;
-
-            return response()->json($result, $status);
+            return response()->json($result, 500);
         }
 
         return response()->json($result);
@@ -484,72 +454,43 @@ class ScheduleVerificationController extends Controller
         ]);
 
         $balanceOnly = $request->input('reset_mode') === 'balance_only';
-        $conveyorId  = $request->filled('conveyor_id') ? (int) $request->input('conveyor_id') : null;
-        $tolak       = fn (string $pesan) => response()->json(['success' => false, 'message' => $pesan], 422);
-
-        if ($arsip = ArsipLog::berjalan()) {
-            return $tolak("Arsip data #{$arsip->id} sedang berjalan. Coba lagi beberapa menit lagi.");
-        }
 
         try {
-            return DB::transaction(function () use ($balanceOnly, $conveyorId, $tolak) {
-                // Verify, unverify, dan generate conveyor yang sama menunggu sampai reset selesai.
-                $conveyors = MasterConveyor::withoutGlobalScope('restrictedByArea')
-                    ->when($conveyorId, fn ($q) => $q->whereKey($conveyorId))
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get();
-                $lingkup = fn ($query) => $query->when($conveyorId, fn ($q) => $q->where('conveyor_id', $conveyorId));
-                $jadwal  = fn () => $lingkup(AssySchedule::query())->select('id');
+            DB::beginTransaction();
 
-                // Ledger dan sisa lot generate per CO dipakai Batal dan saldo SIREP conveyor itu.
-                $idPerCo = KanbanGeneration::query()->when($conveyorId, fn ($q) => $q->where('conveyor_id', $conveyorId))->distinct()->pluck('conveyor_id')->flip();
-                $perCo   = $conveyors->filter(fn ($cv) => $cv->isPerCo() || isset($idPerCo[$cv->id]))->pluck('conveyor');
-                if ($perCo->isNotEmpty()) {
-                    return $tolak('Conveyor yang memakai Generate Kanban per CO tidak bisa di-reset: ' . $perCo->implode(', ')
-                        . '. Batalkan generate-nya dari halaman Generate Kanban, atau pilih conveyor lain satu per satu.');
-                }
+            $conveyorId = $request->input('conveyor_id');
 
-                // Kanban tercetak sudah beredar di lini dan tidak boleh dihapus.
-                if (!$balanceOnly) {
-                    $tercetak = AssyScheduleCircuit::whereIn('assy_schedule_id', $jadwal())->where('is_printed', true)->count()
-                        + AssyScheduleShikake::whereIn('assy_schedule_id', $jadwal())->where('is_printed', true)->count();
-                    if ($tercetak > 0) {
-                        return $tolak('Reset penuh ditolak: ' . number_format($tercetak, 0, ',', '.') . ' kanban sudah tercetak dan akan ikut terhapus. '
-                            . 'Pilih "Reset Saldo Saja", atau koreksi lewat Defect dan Addition.');
-                    }
-                    if ($sejak = PrintBerjalan::sejak($jadwal()->pluck('id'))) {
-                        return $tolak("Reset penuh ditolak: ada kanban yang sedang dicetak di salah satu PC (mulai {$sejak}). Tunggu sampai selesai lalu ulangi.");
-                    }
-                }
+            if ($conveyorId) {
+                // Reset only for the selected conveyor
+                $circuitCount = KanbanBalanceCircuit::where('conveyor_id', $conveyorId)->count();
+                $shikakeCount = KanbanBalanceShikake::where('conveyor_id', $conveyorId)->count();
 
-                // 1. Saldo ke 0. `last_nomor_urut` SENGAJA tidak dinolkan: ia adalah 4 angka
-                // terakhir barcode kanban. Menurunkannya membuat barcode baru bertabrakan
-                // dengan kanban yang sudah tercetak dan beredar di lapangan.
-                $circuitCount = $lingkup(KanbanBalanceCircuit::query())->count();
-                $shikakeCount = $lingkup(KanbanBalanceShikake::query())->count();
-                $lingkup(KanbanBalanceCircuit::query())->update(['sisa' => 0]);
-                $lingkup(KanbanBalanceShikake::query())->update(['sisa' => 0]);
+                // 1. Reset balance to zero
+                // `last_nomor_urut` SENGAJA tidak dinolkan: ia adalah 4 angka terakhir
+                // barcode kanban. Menurunkannya membuat barcode baru bertabrakan dengan
+                // kanban yang sudah tercetak dan beredar di lapangan.
+                KanbanBalanceCircuit::where('conveyor_id', $conveyorId)->update(['sisa' => 0]);
+                KanbanBalanceShikake::where('conveyor_id', $conveyorId)->update(['sisa' => 0]);
 
-                // Ledger generate dan saldo pembuka arsip harus ikut dibersihkan. Bila tidak, saldo
-                // 0 akan selamanya bertentangan dengan riwayat delta-nya, dan pembalikan (unverify)
-                // berikutnya akan mengurangi saldo yang sudah tidak ada — inilah sumber saldo melorot.
-                $hapusLedger = $lingkup(KanbanGenerationLog::query())->delete();
-                if (Schema::hasTable('saldo_pembuka_arsip')) {
-                    $lingkup(DB::table('saldo_pembuka_arsip'))->delete();
-                }
+                // Ledger generate harus ikut dibersihkan. Bila tidak, saldo 0 akan selamanya
+                // bertentangan dengan riwayat delta-nya, dan pembalikan (unverify) berikutnya
+                // akan mengurangi saldo yang sudah tidak ada — inilah sumber saldo melorot.
+                $hapusLedger = KanbanGenerationLog::where('conveyor_id', $conveyorId)->delete();
 
                 $deletedCircuitKanbans = 0;
                 $deletedShikakeKanbans = 0;
                 $unverifiedCount = 0;
 
                 if (!$balanceOnly) {
-                    // 2. Hapus kanban (belum ada yang tercetak, diperiksa di atas)
-                    $deletedCircuitKanbans = AssyScheduleCircuit::whereIn('assy_schedule_id', $jadwal())->delete();
-                    $deletedShikakeKanbans = AssyScheduleShikake::whereIn('assy_schedule_id', $jadwal())->delete();
+                    // 2. Delete all generated kanbans for this conveyor
+                    $scheduleIds = AssySchedule::where('conveyor_id', $conveyorId)->pluck('id');
+                    if ($scheduleIds->isNotEmpty()) {
+                        $deletedCircuitKanbans = AssyScheduleCircuit::whereIn('assy_schedule_id', $scheduleIds)->delete();
+                        $deletedShikakeKanbans = AssyScheduleShikake::whereIn('assy_schedule_id', $scheduleIds)->delete();
+                    }
 
-                    // 3. Unverify semua jadwal yang terkunci
-                    $unverifiedCount = $lingkup(AssySchedule::query())
+                    // 3. Unverify all verified schedules for this conveyor
+                    $unverifiedCount = AssySchedule::where('conveyor_id', $conveyorId)
                         ->where('is_lock', 1)
                         ->update([
                             'is_lock' => 0,
@@ -560,8 +501,12 @@ class ScheduleVerificationController extends Controller
                         ]);
                 }
 
-                $nama = $conveyorId ? 'conveyor ' . ($conveyors->first()?->conveyor ?? $conveyorId) : 'SEMUA conveyor';
-                Log::warning('KANBAN BALANCE RESET: ' . ($balanceOnly ? 'Balance-only' : 'Full') . " reset {$nama} by user " . auth()->id(), [
+                $conveyor = MasterConveyor::find($conveyorId);
+                $conveyorName = $conveyor ? $conveyor->conveyor : $conveyorId;
+
+                DB::commit();
+
+                Log::warning('KANBAN BALANCE RESET: ' . ($balanceOnly ? 'Balance-only' : 'Full') . ' reset for conveyor ' . $conveyorName . ' by user ' . auth()->id(), [
                     'conveyor_id' => $conveyorId,
                     'reset_mode' => $balanceOnly ? 'balance_only' : 'full',
                     'circuit_balance_records' => $circuitCount,
@@ -572,17 +517,79 @@ class ScheduleVerificationController extends Controller
                     'ledger_dihapus' => $hapusLedger,
                 ]);
 
+                $message = $balanceOnly
+                    ? "Reset SALDO SAJA berhasil untuk conveyor {$conveyorName}. "
+                        . "{$circuitCount} balance circuit dan {$shikakeCount} balance shikake di-reset ke 0. "
+                        . "Kanban & status verifikasi tidak diubah. Nomor urut barcode dipertahankan."
+                    : "Reset berhasil untuk conveyor {$conveyorName}. "
+                        . "{$circuitCount} balance circuit dan {$shikakeCount} balance shikake di-reset ke 0. "
+                        . "{$deletedCircuitKanbans} kanban circuit dan {$deletedShikakeKanbans} kanban shikake dihapus. "
+                        . "{$unverifiedCount} schedule di-unverify.";
+
                 return response()->json([
                     'success' => true,
-                    'message' => ($balanceOnly ? 'Reset SALDO SAJA' : 'Reset') . " berhasil untuk {$nama}. "
-                        . "{$circuitCount} balance circuit dan {$shikakeCount} balance shikake di-reset ke 0. "
-                        . ($balanceOnly
-                            ? 'Kanban & status verifikasi tidak diubah. Nomor urut barcode dipertahankan.'
-                            : "{$deletedCircuitKanbans} kanban circuit dan {$deletedShikakeKanbans} kanban shikake dihapus. "
-                                . "{$unverifiedCount} schedule di-unverify."),
+                    'message' => $message,
                 ]);
-            });
+            } else {
+                // Reset all
+                $circuitCount = KanbanBalanceCircuit::count();
+                $shikakeCount = KanbanBalanceShikake::count();
+
+                // 1. Reset all balances to zero
+                // Lihat catatan pada cabang per-conveyor: nomor urut tidak dinolkan.
+                KanbanBalanceCircuit::query()->update(['sisa' => 0]);
+                KanbanBalanceShikake::query()->update(['sisa' => 0]);
+
+                $hapusLedger = KanbanGenerationLog::query()->delete();
+
+                $deletedCircuitKanbans = 0;
+                $deletedShikakeKanbans = 0;
+                $unverifiedCount = 0;
+
+                if (!$balanceOnly) {
+                    // 2. Delete all generated kanbans
+                    $deletedCircuitKanbans = AssyScheduleCircuit::query()->delete();
+                    $deletedShikakeKanbans = AssyScheduleShikake::query()->delete();
+
+                    // 3. Unverify all verified schedules
+                    $unverifiedCount = AssySchedule::where('is_lock', 1)
+                        ->update([
+                            'is_lock' => 0,
+                            'verified_at' => null,
+                            'verified_by' => null,
+                            'updated_by' => auth()->id(),
+                            'updated_at' => now(),
+                        ]);
+                }
+
+                DB::commit();
+
+                Log::warning('KANBAN BALANCE RESET: ' . ($balanceOnly ? 'Balance-only' : 'Full') . ' reset ALL by user ' . auth()->id(), [
+                    'reset_mode' => $balanceOnly ? 'balance_only' : 'full',
+                    'circuit_balance_records' => $circuitCount,
+                    'shikake_balance_records' => $shikakeCount,
+                    'deleted_circuit_kanbans' => $deletedCircuitKanbans,
+                    'deleted_shikake_kanbans' => $deletedShikakeKanbans,
+                    'unverified_schedules' => $unverifiedCount,
+                    'ledger_dihapus' => $hapusLedger,
+                ]);
+
+                $message = $balanceOnly
+                    ? "Reset SALDO SAJA berhasil. "
+                        . "{$circuitCount} balance circuit dan {$shikakeCount} balance shikake di-reset ke 0. "
+                        . "Kanban & status verifikasi tidak diubah. Nomor urut barcode dipertahankan."
+                    : "Reset berhasil. "
+                        . "{$circuitCount} balance circuit dan {$shikakeCount} balance shikake di-reset ke 0. "
+                        . "{$deletedCircuitKanbans} kanban circuit dan {$deletedShikakeKanbans} kanban shikake dihapus. "
+                        . "{$unverifiedCount} schedule di-unverify.";
+
+                return response()->json([
+                    'success' => true,
+                    'message' => $message,
+                ]);
+            }
         } catch (\Exception $e) {
+            DB::rollBack();
             Log::error('KANBAN BALANCE RESET FAILED: ' . $e->getMessage());
             return response()->json([
                 'success' => false,

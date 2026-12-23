@@ -27,12 +27,8 @@
 
                     <div class="mb-3">
                         <label for="conveyor">Conveyor</label>
-                        <input type="text" class="form-control form-control-sm" id="conveyor" name="conveyor" maxlength="255" required>
-                        <small class="text-muted">
-                            Nama di e-Kanban, tercetak di tiket. Boleh berbeda dengan SIREP. Bila diganti,
-                            listing yang sudah ada ikut memakai nama baru.
-                        </small>
-                        <span class="text-danger error-text conveyor_error"></span>
+                        <input type="text" class="form-control form-control-sm" id="conveyor" readonly disabled>
+                        <small class="text-muted">Nama berasal dari SIREP dan diperbarui otomatis saat sinkronisasi.</small>
                     </div>
 
                     <div class="mb-3">
@@ -48,12 +44,12 @@
                     <div class="row">
                         <div class="col-md-6">
                             <div class="mb-3">
-                                <label for="sirep_conveyor_code">Nama di SIREP</label>
+                                <label for="sirep_conveyor_code">Kode Conveyor SIREP</label>
                                 <input type="text" class="form-control form-control-sm" id="sirep_conveyor_code"
-                                       name="sirep_conveyor_code" placeholder="Kosong = sama dengan nama conveyor">
+                                       name="sirep_conveyor_code" placeholder="Kosongkan bila sama dengan nama conveyor">
                                 <small class="text-muted">
-                                    Diisi otomatis oleh Sync Conveyor SIREP. Nama inilah yang dipakai
-                                    untuk mengambil listing dari SIREP.
+                                    Diisi bila nama conveyor di SIREP berbeda dengan nama di sini.
+                                    Nilai inilah yang dicocokkan saat sinkronisasi kapasitas.
                                 </small>
                                 <span class="text-danger error-text sirep_conveyor_code_error"></span>
                             </div>
@@ -79,13 +75,8 @@
                     </div>
 
                     <div class="cv-status-row">
-                        <label for="is_active" class="cv-status-lab mb-0">Status</label>
-                        <select class="form-select form-select-sm w-auto" id="is_active" name="is_active">
-                            <option value="1">Aktif</option>
-                            <option value="0">Nonaktif &mdash; tidak ikut dijadwalkan</option>
-                        </select>
-                        <small class="text-muted" id="deactivated_note"></small>
-                        <span class="text-danger error-text is_active_error"></span>
+                        <span class="cv-status-lab">Status</span>
+                        <span id="status_display" class="cv-status cv-status-on">Aktif</span>
                     </div>
 
                     <div class="cv-panel">

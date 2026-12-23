@@ -23,24 +23,6 @@
         .card-body .select2-container--bootstrap-5 .select2-selection__arrow {
             height: 29px !important;
         }
-        /* Cut Off multi pilihan: tinggi ikut jumlah pilihan, tidak terpotong 31px */
-        .card-body .select2-container--bootstrap-5 .select2-selection.select2-selection--multiple {
-            height: auto !important;
-            min-height: 31px !important;
-            padding: 0.125rem 0.5rem !important;
-        }
-        .card-body .select2-container--bootstrap-5 .select2-selection--multiple .select2-selection__rendered {
-            display: inline;
-        }
-        .card-body .select2-container--bootstrap-5 .select2-selection--multiple .select2-selection__choice {
-            margin: 0.125rem 0.25rem 0.125rem 0;
-            padding: 0 0.4rem;
-            font-size: 0.8rem;
-        }
-        .card-body .select2-container--bootstrap-5 .select2-selection--multiple .select2-search__field {
-            margin-top: 0.2rem;
-            height: 1.25rem;
-        }
         /* Datepicker text align right */
         #filter_date {
             text-align: right;
@@ -60,17 +42,6 @@
                             <i class="fa-solid fa-unlink"></i> Disconnect
                         </button>
                         <span id="qz-status" class="mr-2">QZ: Idle</span>
-                        @if(is_file(config('services.qz.certificate')))
-                            <div class="form-check form-switch mb-0 me-1"
-                                title="Kirim ke printer per kanban dan simpan status tiap kanban. Nyalakan HANYA di PC yang sudah dipasang sertifikat QZ (installer .bat); tanpa sertifikat popup Allow muncul untuk tiap kanban. Mati = 1 job untuk semua tiket (seperti biasa).">
-                                <input class="form-check-input" type="checkbox" id="qz-per-kanban">
-                                <label class="form-check-label small text-nowrap" for="qz-per-kanban">Per kanban</label>
-                            </div>
-                            <a href="{{ route('qz.installer') }}" class="btn btn-sm btn-outline-secondary"
-                                title="Unduh installer sertifikat QZ Tray (.bat) untuk IT - jalankan sekali di tiap PC printer">
-                                <i class="fa-solid fa-certificate"></i>
-                            </a>
-                        @endif
                         <button type="button" class="btn btn-info btn-sm" id="btn-refresh">
                             <i class="fa-solid fa-arrows-rotate"></i> Refresh
                         </button>
@@ -121,17 +92,17 @@
                         </div>
                         <div class="row g-2">
                             <div class="col-md-3">
-                                <input type="text" class="form-control form-control-sm" id="filter_date" readonly placeholder="Select date range">
+                                <input type="text" class="form-control form-control-sm" id="filter_date" readonly placeholder="Select date">
                             </div>
                             <div class="col-md-3">
                                 <select class="form-select form-select-sm select2" id="filter_shift" required>
-                                    <option value="all">- Semua Shift -</option>
                                     <option value="1" selected>Shift 1</option>
                                     <option value="2">Shift 2</option>
                                 </select>
                             </div>
                             <div class="col-md-3">
-                                <select class="form-select form-select-sm" id="filter_cutoff" multiple>
+                                <select class="form-select form-select-sm select2" id="filter_cutoff">
+                                    <option value="">- All Cut Off -</option>
                                     <option value="1">Cut Off 1</option>
                                     <option value="2">Cut Off 2</option>
                                     <option value="3">Cut Off 3</option>
@@ -170,7 +141,6 @@
                                     <th>Issue</th>
                                     <th>Seq</th>
                                     <th>Kanban</th>
-                                    <th>Tanggal</th>
                                     <th>CO</th>
                                     <th>#</th>
                                     <th width="12%">Action</th>
@@ -310,18 +280,11 @@
 
 @section('script')
     <!-- QZ Tray -->
-    <script>
-        window.QZ_SECURITY = {
-            certificateUrl: @json(route('qz.certificate')),
-            signUrl: @json(route('qz.sign'))
-        };
-    </script>
     <script src="{{ asset('js/qz-tray.js') }}"></script>
-    <script src="{{ asset('js/qz-print.js') }}?v={{ filemtime(public_path('js/qz-print.js')) }}"></script>
-    <script src="{{ asset('js/kanban-bulk-print.js') }}?v={{ filemtime(public_path('js/kanban-bulk-print.js')) }}"></script>
+    <script src="{{ asset('js/qz-print.js') }}"></script>
     <script src="{{ asset('js/crypto-js.min.js') }}"></script>
     <script src="{{ asset('js/html2canvas.min.js') }}"></script>
-    <script src="{{ asset('js/print-selection-guard.js') }}?v={{ filemtime(public_path('js/print-selection-guard.js')) }}"></script>
+    <script src="{{ asset('js/print-selection-guard.js') }}"></script>
 
     <script>
         var qz = window.qz;
@@ -334,23 +297,6 @@
         var selectedIds = new Set();
         // group id -> keterangan singkat, untuk menyebut kanban tercentang yang tidak tampil
         var selectionLabels = {};
-
-        // Mode print per kanban - disimpan per PC/browser (localStorage, dipakai bersama
-        // halaman print Shikake). Default MATI = semua tiket satu job QZ (seperti biasa),
-        // jadi PC yang belum dipasang sertifikat QZ tetap cukup satu popup Allow.
-        var PER_KANBAN_KEY = 'ekanban.printPerKanban';
-        (function () {
-            var el = document.getElementById('qz-per-kanban');
-            if (!el) return;
-            try { el.checked = localStorage.getItem(PER_KANBAN_KEY) === '1'; } catch (e) {}
-            el.addEventListener('change', function () {
-                try { localStorage.setItem(PER_KANBAN_KEY, el.checked ? '1' : '0'); } catch (e) {}
-            });
-        })();
-        function printPerKanban() {
-            var el = document.getElementById('qz-per-kanban');
-            return !!(el && el.checked);
-        }
 
         // Group id baris di halaman tabel yang sedang tampil
         function visibleGroupIds() {
@@ -368,21 +314,15 @@
                 machine: $('#filter_machine').val(),
                 type: $('#filter_type').val(),
                 print_status: $('#filter_print_status').val(),
-                date_start: $('#filter_date').data('daterangepicker').startDate.format('YYYY-MM-DD'),
-                date_end: $('#filter_date').data('daterangepicker').endDate.format('YYYY-MM-DD'),
+                date: $('#filter_date').data('daterangepicker').startDate.format('YYYY-MM-DD'),
                 shift: $('#filter_shift').val(),
-                cutoff: selectedCutoffs()
+                cutoff: $('#filter_cutoff').val()
             };
             try {
                 localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(filters));
             } catch (e) {
                 console.warn('Failed to save filters:', e);
             }
-        }
-
-        // Cut off yang dipilih (multi pilihan) sebagai array; kosong = semua cut off
-        function selectedCutoffs() {
-            return $('#filter_cutoff').val() || [];
         }
 
         function loadFilters() {
@@ -413,15 +353,6 @@
                 theme: 'bootstrap-5'
             });
 
-            // Cut Off: bisa pilih beberapa sekaligus, dropdown tetap terbuka saat memilih
-            $('#filter_cutoff').select2({
-                theme: 'bootstrap-5',
-                placeholder: '- All Cut Off -',
-                allowClear: true,
-                closeOnSelect: false,
-                width: '100%'
-            });
-
             // Force height after initialization
             setTimeout(function() {
                 $('.select2-container--bootstrap-5 .select2-selection').css({
@@ -433,17 +364,15 @@
             // Load saved filters from localStorage
             var savedFilters = loadFilters();
 
-            // Initialize date range picker (restore saved range if present; "date" is
-            // the old single-date filter still sitting in some browsers' localStorage)
-            var savedStart = savedFilters && (savedFilters.date_start || savedFilters.date);
-            var savedEnd = savedFilters && (savedFilters.date_end || savedFilters.date);
-            var rangeStart = savedStart ? moment(savedStart, 'YYYY-MM-DD') : moment();
-            var rangeEnd = savedEnd ? moment(savedEnd, 'YYYY-MM-DD') : rangeStart.clone();
+            // Initialize single date picker (restore saved date if present)
+            var currentDate = (savedFilters && savedFilters.date)
+                ? moment(savedFilters.date, 'YYYY-MM-DD')
+                : moment();
 
             $('#filter_date').daterangepicker({
+                singleDatePicker: true,
                 autoApply: true,
-                startDate: rangeStart,
-                endDate: rangeEnd,
+                startDate: currentDate,
                 locale: {
                     format: 'DD-MM-YYYY'
                 }
@@ -454,15 +383,7 @@
                 if (savedFilters.area) $('#filter_area').val(savedFilters.area);
                 if (savedFilters.type) $('#filter_type').val(savedFilters.type);
                 if (savedFilters.shift) $('#filter_shift').val(savedFilters.shift);
-                if (savedFilters.cutoff) {
-                    // Format lama tersimpan sebagai string ("3" / "1,2"), format baru array
-                    var savedCutoffs = Array.isArray(savedFilters.cutoff)
-                        ? savedFilters.cutoff
-                        : String(savedFilters.cutoff).split(',');
-                    $('#filter_cutoff').val(savedCutoffs.filter(function (c) {
-                        return /^[1-5]$/.test(String(c).trim());
-                    }).map(function (c) { return String(c).trim(); }));
-                }
+                if (savedFilters.cutoff) $('#filter_cutoff').val(savedFilters.cutoff);
                 if (savedFilters.print_status) $('#filter_print_status').val(savedFilters.print_status);
                 // Refresh select2 display for restored values
                 $('#filter_area, #filter_type, #filter_shift, #filter_cutoff, #filter_print_status').trigger('change.select2');
@@ -484,11 +405,10 @@
                     data: function(d) {
                         var dateObj = $('#filter_date').data('daterangepicker');
                         d.area_id = $('#filter_area').val();
-                        d.cutoff = selectedCutoffs().join(',');
+                        d.cutoff = $('#filter_cutoff').val();
                         d.machine = $('#filter_machine').val();
                         d.type = $('#filter_type').val();
-                        d.date_start = dateObj.startDate.format('YYYY-MM-DD');
-                        d.date_end = dateObj.endDate.format('YYYY-MM-DD');
+                        d.date = dateObj.startDate.format('YYYY-MM-DD');
                         d.shift = $('#filter_shift').val();
                         d.print_status = $('#filter_print_status').val();
                     },
@@ -513,7 +433,7 @@
                             ? xhr.responseJSON.error
                             : 'Gagal memuat data (HTTP ' + xhr.status + '). Coba refresh.';
                         $('#circuit-table tbody').html(
-                            '<tr><td colspan="15" class="text-center text-danger">' +
+                            '<tr><td colspan="14" class="text-center text-danger">' +
                             '<i class="fa-solid fa-triangle-exclamation"></i> ' + msg + '</td></tr>'
                         );
                     }
@@ -605,15 +525,8 @@
                             return '-';
                         }
                     },
-                    {
-                        data: 'date',
-                        name: 'date',
-                        width: '7%',
-                        className: 'text-center text-nowrap',
-                        orderable: false
-                    },
-                    {
-                        data: 'shift',
+                    { 
+                        data: 'shift', 
                         name: 'shift', 
                         width: '4%', 
                         className: 'text-center',
@@ -724,11 +637,10 @@
                 $('#filter_area').val('').trigger('change');
                 $('#filter_type').val('all').trigger('change');
                 $('#filter_shift').val('1').trigger('change');
-                $('#filter_cutoff').val([]).trigger('change');
+                $('#filter_cutoff').val('').trigger('change');
                 $('#filter_print_status').val('not_printed').trigger('change');
                 $('#filter_machine').val('').trigger('change');
                 $('#filter_date').data('daterangepicker').setStartDate(moment());
-                $('#filter_date').data('daterangepicker').setEndDate(moment());
                 // Clear table (and say which filter is missing)
                 reloadTable();
             });
@@ -838,7 +750,7 @@
 
             $(document).on('click', '.btn-print', function() {
                 var groupId = $(this).data('group-id');
-                PrintSelectionGuard.selamaPrint(() => printCircuit(groupId));
+                printCircuit(groupId);
             });
 
             // Re-sync the "check all" checkbox whenever the table redraws (page change,
@@ -902,7 +814,7 @@
                     labels: selectionLabels
                 });
                 if (!ids || !ids.length) return;
-                PrintSelectionGuard.selamaPrint(() => printCircuit(ids.join(',')));
+                printCircuit(ids.join(','));
             });
         });
 
@@ -931,10 +843,11 @@
                 return;
             }
 
-            // Overlay loading yang memblokir interaksi selama tiket disiapkan dan (mode
-            // gabungan) dikirim. Di mode per kanban, KanbanBulkPrint.run menggantinya
-            // dengan modal progress; semua jalur error di bawah memanggil Swal.fire lagi.
-            const tampilkanProses = () => Swal.fire({
+            // Overlay loading yang memblokir interaksi selama proses print berjalan,
+            // supaya user tahu ada proses berlangsung dan tidak menekan tombol lain
+            // sebelum selesai. Semua jalur keluar di bawah (sukses maupun error)
+            // memanggil Swal.fire lagi, yang otomatis menggantikan modal ini.
+            Swal.fire({
                 title: 'Memproses Print...',
                 html: 'Menyiapkan data...',
                 allowOutsideClick: false,
@@ -942,48 +855,32 @@
                 showConfirmButton: false,
                 didOpen: () => Swal.showLoading()
             });
-            tampilkanProses();
             const setPrintProgress = function (msg) {
                 const el = Swal.getHtmlContainer();
                 if (el) el.textContent = msg;
             };
 
-            const idList = String(ids).split(',').map(s => s.trim()).filter(Boolean);
-            let holder = null;
-            let plan;
             let sentToPrinter = false;
-            // Izin cetak dilepas lagi bila print batal sebelum ada tiket yang dikirim.
-            let izin = false;
-            let siapKirim = false;
-            const printUrl = "{{ route('schedule.ekanban-circuit.print') }}";
-            const csrf = '{{ csrf_token() }}';
             try {
                 // Step 0: Authorization pre-check (must happen before any physical printing)
                 setPrintProgress('Memeriksa izin cetak...');
-                const authData = await PrintSelectionGuard.mintaIzin(printUrl, csrf, ids, tampilkanProses);
-                if (authData.dibatalkan) return;
-                if (!authData.ok) {
-                    if (authData.muat_ulang) {
-                        selectedIds.clear();
-                        await reloadTableAsync();
-                    }
-                    Swal.fire('Error!', authData.message || 'Anda tidak diizinkan mencetak ulang kanban ini.', 'error');
-                    return;
-                }
-
-                izin = true;
-
-                // Step 1: ambil HTML tiket (tidak mengubah data). POST: daftar id batch besar melebihi
-                // batas panjang URL Apache (±500 kanban).
-                setPrintProgress('Mengambil data kanban...');
-                const previewResponse = await fetch("{{ route('schedule.ekanban-circuit.print-preview') }}", {
+                const authResponse = await fetch("{{ route('schedule.ekanban-circuit.print') }}", {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': '{{ csrf_token() }}'
                     },
-                    body: JSON.stringify({ ids: ids })
+                    body: JSON.stringify({ ids: ids, check_only: true })
                 });
+                const authData = await authResponse.json();
+                if (!authData.ok) {
+                    Swal.fire('Error!', authData.message || 'Anda tidak diizinkan mencetak ulang kanban ini.', 'error');
+                    return;
+                }
+
+                // Step 1: Fetch HTML payload via GET (no side effects)
+                setPrintProgress('Mengambil data kanban...');
+                const previewResponse = await fetch("{{ route('schedule.ekanban-circuit.print-preview') }}?ids=" + encodeURIComponent(ids));
                 
                 if (!previewResponse.ok) {
                     Swal.fire('Error!', 'Failed to get print data (HTTP ' + previewResponse.status + ')', 'error');
@@ -1030,7 +927,7 @@
 
                 // Inject into page (use offscreen positioning instead of height:0/overflow:hidden
                 // so flex/table layouts compute correctly for html2canvas)
-                holder = document.getElementById('print_area_ajax_holder');
+                let holder = document.getElementById('print_area_ajax_holder');
                 if (!holder) {
                     holder = document.createElement('div');
                     holder.id = 'print_area_ajax_holder';
@@ -1055,56 +952,40 @@
                 // Allow browser to complete layout before capture
                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-                if (!printPerKanban()) {
-                    // Mode gabungan (default): semua tiket SATU job QZ - satu popup Allow
-                    // walau sertifikat QZ belum terpasang di PC ini - lalu status semua
-                    // kanban disimpan sekaligus sesudah job terkirim.
-                    const tickets = Array.from(stack.querySelectorAll('.ticket'));
-                    const ticketCount = tickets.length;
-                    console.log('printCircuit: sending ' + ticketCount + ' ticket(s) to printer for ids=' + ids);
-                    setPrintProgress('Mengirim ' + ticketCount + ' tiket ke printer...');
-                    const jobs = await buildTicketJobs(tickets);
-                    sentToPrinter = true;
-                    await sendJobs(selectedPrinter, jobs);
-                    holder.innerHTML = '';
+                // Step 2: Print via QZ Tray
+                const ticketCount = stack.querySelectorAll('.ticket').length;
+                console.log('printCircuit: sending ' + ticketCount + ' ticket(s) to printer for ids=' + ids);
+                setPrintProgress('Mengirim ' + ticketCount + ' tiket ke printer...');
+                await printStackNow(stack, selectedPrinter, function () { sentToPrinter = true; });
+                holder.innerHTML = '';
 
-                    // Tiket SUDAH keluar dari printer di titik ini, jadi kegagalan simpan
-                    // status tidak boleh ditelan diam-diam.
-                    setPrintProgress('Menyimpan status print...');
-                    const markResult = await saveStatusPrint(ids);
+                // Step 3: Mark as printed ONLY after successful QZ print.
+                // Tiket SUDAH keluar dari printer di titik ini, jadi kegagalan simpan
+                // status tidak boleh lagi ditelan diam-diam (dulu cuma console.warn lalu
+                // tetap tampil "Success" - kanban yang sudah dicetak tampil belum print).
+                setPrintProgress('Menyimpan status print...');
+                const markResult = await saveStatusPrint(ids);
 
-                    // Popup baru muncul SESUDAH tabel selesai dimuat ulang, jadi yang
-                    // dilihat operator di layar sudah status terbaru dari database.
-                    selectedIds.clear();
-                    setPrintProgress('Memuat ulang daftar kanban...');
-                    await reloadTableAsync();
+                // Step 4: Clear the bulk-print selection and reload table. Popup baru
+                // muncul SESUDAH tabel selesai dimuat ulang, jadi yang dilihat operator
+                // di layar sudah status terbaru dari database.
+                selectedIds.clear();
+                setPrintProgress('Memuat ulang daftar kanban...');
+                await reloadTableAsync();
 
-                    if (markResult.ok) {
-                        Swal.fire('Success!', 'Print completed successfully! (' + ticketCount + ' tiket terkirim ke printer)', 'success');
-                    } else {
-                        await warnStatusPrintNotSaved(ids, ticketCount, markResult.message);
-                    }
-                    return;
+                if (markResult.ok) {
+                    Swal.fire('Success!', 'Print completed successfully! (' + ticketCount + ' tiket terkirim ke printer)', 'success');
+                } else {
+                    await warnStatusPrintNotSaved(ids, ticketCount, markResult.message);
                 }
 
-                // Tiket dikelompokkan per kanban (data-group-id di template tiket).
-                // Tiket tanpa kanban yang jelas = statusnya tidak bisa disimpan ke
-                // kanban yang benar, jadi print dibatalkan sebelum ada yang dicetak.
-                plan = KanbanBulkPrint.groupTickets(stack, idList);
-                if (plan.unassigned > 0) {
-                    throw new Error(plan.unassigned + ' tiket tidak punya penanda kanban (template tiket lama di server? jalankan php artisan view:clear).');
-                }
-                if (!plan.groups.length) {
-                    throw new Error('Tidak ada tiket untuk kanban yang dipilih.');
-                }
-                siapKirim = true;
             } catch (err) {
                 console.error('Print error:', err);
-                if (holder) holder.innerHTML = '';
                 if (sentToPrinter) {
-                    // Mode gabungan, gagal SESUDAH data dikirim ke printer: sebagian/semua
-                    // tiket mungkin sudah keluar, tetapi statusnya belum disimpan. Centangan
-                    // dihapus: operator mencentang ulang HANYA kanban yang tiketnya keluar.
+                    // Gagal SESUDAH data dikirim ke printer: sebagian/semua tiket mungkin
+                    // sudah keluar, tetapi statusnya belum disimpan. Centangan dihapus:
+                    // operator harus mencentang ulang HANYA kanban yang tiketnya keluar,
+                    // bukan langsung menekan "Tandai Sudah Print" untuk semua yang tadi dicetak.
                     selectedIds.clear();
                     await reloadTableAsync();
                     Swal.fire({
@@ -1119,42 +1000,7 @@
                     Swal.fire('Error!', 'Print gagal - <strong>belum ada tiket yang dicetak</strong>, aman untuk print ulang.<br><br>'
                         + '<small>' + $('<div>').text(err.toString()).html() + '</small>', 'error');
                 }
-                return;
-            } finally {
-                if (izin && !sentToPrinter && !siapKirim) PrintSelectionGuard.lepasIzin(printUrl, csrf, ids);
             }
-
-            // Kirim PER KANBAN: tiap kanban satu job QZ, lalu status printed kanban itu
-            // langsung disimpan. Kalau print terputus di tengah, kanban yang sudah
-            // keluar tetap tercatat printed; sisanya dilaporkan di akhir.
-            console.log('printCircuit: ' + plan.groups.length + ' kanban, ids=' + ids);
-            const result = await KanbanBulkPrint.run({
-                groups: plan.groups,
-                missing: plan.missing,
-                labels: selectionLabels,
-                buildJobs: buildTicketJobs,
-                send: jobs => sendJobs(selectedPrinter, jobs),
-                saveStatus: groupId => saveStatusPrint(groupId)
-            });
-            holder.innerHTML = '';
-
-            // Centangan yang tersisa hanya kanban yang PASTI belum tercetak (tidak
-            // diproses / gagal disiapkan) - bisa langsung diprint ulang. Kanban yang
-            // terputus di printer tidak ikut: operator cek kertasnya dulu.
-            const S = KanbanBulkPrint.STATUS;
-            selectedIds.clear();
-            result.items.forEach(function (it) {
-                if (it.status === S.SKIPPED || it.status === S.RENDER_FAILED) selectedIds.add(it.id);
-            });
-            if (selectedIds.size) PrintSelectionGuard.lepasIzin(printUrl, csrf, Array.from(selectedIds).join(','));
-            // Laporan muncul SESUDAH tabel dimuat ulang, jadi yang terlihat di layar
-            // sudah status terbaru dari database.
-            await reloadTableAsync();
-
-            await KanbanBulkPrint.showReport(result, {
-                retrySave: groupId => saveStatusPrint(groupId),
-                afterRetry: reloadTableAsync
-            });
         }
 
         // Ganti src tiap <img> tiket dengan data URI (diunduh sekali, dengan retry), lalu
@@ -1196,19 +1042,11 @@
             await Promise.all(imgs.map(async (img) => {
                 const label = img.alt || 'gambar';
                 try {
-                    const src = img.currentSrc || img.src;
-                    const dataUri = await toDataUri(src);
+                    const dataUri = await toDataUri(img.currentSrc || img.src);
                     await new Promise((resolve, reject) => {
                         img.onload = resolve;
                         img.onerror = () => reject(new Error('gagal ditampilkan'));
-                        // QR kanban sudah dikirim server sebagai data URI. Mengisi ulang src
-                        // yang sama belum tentu memicu onload lagi (print bisa menggantung),
-                        // jadi gambar seperti itu cukup ditunggu sampai selesai dimuat.
-                        if (src !== dataUri) {
-                            img.src = dataUri;
-                        } else if (img.complete) {
-                            if (img.naturalWidth) resolve(); else reject(new Error('gagal ditampilkan'));
-                        }
+                        img.src = dataUri;
                     });
                     if (!img.naturalWidth) throw new Error('gambar kosong');
                 } catch (e) {
@@ -1242,7 +1080,7 @@
         const THRESHOLD = 190;
         const BLANK_AFTER_PAGE_DOTS = 20;
         const CUT_OFFSET_DOTS = 184; // ~23mm feed to pass cutter blade position
-        // Tinggi raster kosong "tumbal" di awal tiap tiket - lihat buildTicketJobs.
+        // Tinggi raster kosong "tumbal" di awal tiap tiket - lihat printStackNow.
         // Naikkan kalau strip pertama tiket masih ada yang hilang.
         const WARMUP_DOTS = 16;
         // Bantalan byte 0x00 di depan tiap perintah raster. Kalau ada byte yang
@@ -1358,8 +1196,8 @@
             return { ok: false, message: lastMessage };
         }
 
-        // Tiket sudah tercetak tapi statusnya gagal disimpan (mode gabungan): beri tahu
-        // operator dengan jelas dan sediakan tombol simpan ulang - TANPA mencetak ulang.
+        // Tiket sudah tercetak tapi statusnya gagal disimpan: beri tahu operator dengan
+        // jelas dan sediakan tombol simpan ulang - TANPA mencetak ulang kertasnya.
         async function warnStatusPrintNotSaved(ids, ticketCount, message) {
             while (true) {
                 const choice = await Swal.fire({
@@ -1395,22 +1233,24 @@
             }
         }
 
-        // Data raw printer untuk tiket-tiket yang diberikan: SATU kanban (mode per
-        // kanban) atau semua tiket bulk print (mode gabungan); hasilnya dikirim sebagai
-        // satu job QZ. Tiket diambil dari stack yang BARU diambil untuk print ini,
-        // bukan lewat selector global '#print_stack_ajax': modal preview (ikon mata) juga
+        // stackRoot = elemen stack tiket yang BARU diambil untuk print ini. Jangan cari
+        // lewat selector global '#print_stack_ajax': modal preview (ikon mata) juga
         // memuat <div id="print_stack_ajax"> - tiketnya ikut terambil, terbaca 0x0
         // karena modalnya tersembunyi, lalu print gagal "canvas 0x0" (atau tercetak
         // dobel bila modal masih terbuka).
-        //
-        // QZ tanpa sertifikat terpercaya memunculkan popup Allow untuk TIAP job, jadi
-        // mode per kanban hanya dinyalakan di PC yang sudah dipasang sertifikat
-        // (override.crt dari installer .bat, lihat QzTrayController::installer).
-        async function buildTicketJobs(tickets) {
+        // onSend dipanggil tepat sebelum data dikirim ke printer: sebelum titik itu
+        // belum ada kertas yang keluar.
+        async function printStackNow(stackRoot, printer, onSend) {
+            const tickets = Array.from(stackRoot.querySelectorAll('.ticket'));
             if (!tickets.length) {
                 throw new Error('No tickets found');
             }
 
+            // Send every ticket as ONE combined qz.print() job (not one job per ticket).
+            // QZ Tray's free/unsigned mode pops up a manual confirmation dialog for every
+            // new job - splitting into N jobs means N popups to click, and any missed
+            // popup silently drops that ticket. A single combined job only needs one
+            // approval, matching the already-reliable single-row multi-issue print path.
             const jobs = [{ type: 'raw', format: 'command', flavor: 'hex', data: '1B40' }]; // ESC @ init
 
             for (const t of tickets) {
@@ -1447,12 +1287,8 @@
                 jobs.push({ type: 'raw', format: 'command', flavor: 'hex', data: '1D5600' });
             }
 
-            return jobs;
-        }
-
-        // Kirim satu job ke printer. Selesai = data diterima QZ/spooler printer.
-        async function sendJobs(printer, jobs) {
             const cfg = qz.configs.create(printer);
+            if (onSend) onSend();
             await qz.print(cfg, jobs);
         }
 

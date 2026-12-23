@@ -45,11 +45,6 @@
             </div>
         </div>
         <div class="card-body">
-            <div class="alert alert-info py-2 small" role="alert">
-                <i class="fa-solid fa-circle-info me-1"></i>
-                <strong>Balance Setelah Add</strong> adalah balance saat data di-add. <strong>Balance Sekarang</strong> adalah balance terkini,
-                sama dengan halaman Add. Keduanya bisa berbeda karena balance berubah setiap kali listing diverifikasi, ada add lain, atau defect.
-            </div>
             <!-- History Table -->
             <table id="history-table" class="table table-bordered table-striped table-sm">
                 <thead class="table-dark">
@@ -60,10 +55,9 @@
                         <th width="12%">Conveyor</th>
                         <th>Code</th>
                         <th width="8%" id="th-type" style="display: none;">Type</th>
-                        <th width="7%">Qty Add</th>
-                        <th width="8%">Balance Sebelum Add</th>
-                        <th width="8%">Balance Setelah Add</th>
-                        <th width="8%">Balance Sekarang</th>
+                        <th width="7%">Qty</th>
+                        <th width="7%">Before</th>
+                        <th width="7%">After</th>
                         <th width="14%">Reason</th>
                         <th width="10%">Created By</th>
                     </tr>
@@ -108,7 +102,6 @@ $(function () {
             { data: 'qty_display', name: 'qty_addition', className: 'text-end' },
             { data: 'balance_before', name: 'balance_before', className: 'text-end' },
             { data: 'balance_after', name: 'balance_after', className: 'text-end' },
-            { data: 'current_balance', name: 'current_balance', className: 'text-end fw-bold', orderable: false, searchable: false },
             { data: 'reason_display', name: 'reason' },
             { data: 'creator_name', name: 'creator_name' }
         );

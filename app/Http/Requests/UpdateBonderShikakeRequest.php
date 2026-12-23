@@ -18,7 +18,7 @@ class UpdateBonderShikakeRequest extends FormRequest
             'conveyor_id' => 'nullable|exists:master_conveyor,id',
             'process' => 'required|string',
             'machine' => 'nullable|string|max:255',
-            'qty' => 'required|integer|min:1',
+            'qty' => 'nullable|integer|min:0',
             'family' => 'nullable|string|max:255',
             'sequence' => 'nullable|integer|min:0',
             

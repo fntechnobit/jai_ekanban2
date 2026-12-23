@@ -35,26 +35,6 @@ class ImportHelper
     }
 
     /**
-     * Lot (Qty per kanban) dari sel Excel. Wajib angka bulat lebih dari 0: sel kosong, "40 pcs",
-     * atau angka dengan spasi tak terlihat dulu tersimpan sebagai kosong, lalu generate memakai
-     * lot 1 dan satu shift menerbitkan ribuan kanban.
-     *
-     * @throws \InvalidArgumentException
-     */
-    public static function lot($value): int
-    {
-        // Spasi biasa dan spasi tak terputus (sering ikut dari salinan web/PDF)
-        $bersih = preg_replace('/[\s\x{00A0}\x{200B}\x{FEFF}]+/u', '', (string) $value);
-
-        if (!is_numeric($bersih) || (float) $bersih != (int) $bersih || (int) $bersih <= 0) {
-            throw new \InvalidArgumentException('Qty (isi per kanban) harus angka bulat lebih dari 0, isi selnya: '
-                . (trim((string) $value) === '' ? 'kosong' : '"' . trim((string) $value) . '"') . '.');
-        }
-
-        return (int) $bersih;
-    }
-
-    /**
      * Clean and convert a date value from Excel
      * Handles Excel date serial numbers and various string date formats
      * 

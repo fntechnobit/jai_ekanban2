@@ -16,49 +16,17 @@ var QZPrint = {
             return false;
         }
         
-        // Sertifikat + tanda tangan dari server (window.QZ_SECURITY diisi halaman print).
-        // Dengan override.crt terpasang di PC printer, QZ mempercayai halaman ini dan
-        // popup Allow cukup sekali per PC - bukan sekali per perintah print. Bila
-        // server belum punya sertifikat (respons kosong) atau gagal dihubungi, QZ
-        // jatuh kembali ke mode anonim (popup Allow tiap perintah, seperti dulu).
-        // Callback style (resolve/reject), NOT promise style.
-        var sec = window.QZ_SECURITY || null;
-        var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
-
-        this.qz.security.setCertificatePromise(function(resolve) {
-            if (!sec || !sec.certificateUrl) return resolve();
-            fetch(sec.certificateUrl, { cache: 'no-store', credentials: 'same-origin' })
-                .then(function(res) { return res.ok ? res.text() : ''; })
-                .then(function(pem) { resolve(pem && pem.trim() ? pem : undefined); })
-                .catch(function(err) {
-                    console.warn('QZ certificate tidak bisa diambil, mode anonim:', err);
-                    resolve();
-                });
+        // Set security settings - callback style, NOT promise style
+        this.qz.security.setCertificatePromise(function(resolve, reject) {
+            resolve();  // Just call resolve directly for unsigned mode
         });
-
-        this.qz.security.setSignatureAlgorithm('SHA512');
+        
         this.qz.security.setSignaturePromise(function(toSign) {
-            return function(resolve) {
-                if (!sec || !sec.signUrl) return resolve();
-                fetch(sec.signUrl, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'text/plain',
-                        'X-CSRF-TOKEN': csrf
-                    },
-                    body: JSON.stringify({ request: toSign })
-                })
-                    .then(function(res) { return res.ok ? res.text() : ''; })
-                    .then(function(sig) { resolve(sig && sig.trim() ? sig.trim() : undefined); })
-                    .catch(function(err) {
-                        console.warn('QZ sign gagal, perintah dikirim tanpa tanda tangan:', err);
-                        resolve();
-                    });
+            return function(resolve, reject) {
+                resolve();  // Just call resolve directly for unsigned mode
             };
         });
-
+        
         return true;
     },
     

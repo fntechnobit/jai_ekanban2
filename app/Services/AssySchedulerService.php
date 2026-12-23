@@ -7,7 +7,6 @@ use App\Models\ListingStage;
 use App\Models\MasterConveyor;
 use App\Services\Listing\SyncActivity;
 use App\Services\Schedule\DayScheduleBuilder;
-use App\Services\Schedule\ScheduleCleanupService;
 use App\Services\Schedule\ShiftCapacityCalculator;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -66,10 +65,11 @@ class AssySchedulerService
         $startDate = Carbon::parse($startDate)->startOfDay();
         $endDate   = Carbon::parse($endDate)->endOfDay();
 
-        // ─── STEP 0: Perbarui kapasitas dan nama SIREP conveyor lebih dulu ─────
-        // Kapasitas menentukan jumlah shift dan CO, dan nama SIREP dipakai untuk
-        // meminta listing. Daftar dan nama lokal conveyor tidak diubah di sini:
-        // conveyor baru di SIREP ditambahkan dari halaman Master Conveyor.
+        // ─── STEP 0: Samakan daftar conveyor dengan SIREP lebih dulu ───────────
+        // Listing datang per nama conveyor, jadi master harus sudah mencerminkan
+        // keadaan SIREP sebelum listing diproses. Tanpa ini, conveyor yang baru
+        // dibuat PPC hari ini listingnya akan terbuang karena belum ada padanannya,
+        // dan conveyor yang sudah dihapus PPC masih ikut terjadwal.
         $conveyorSync = $this->conveyorSync->sync(true);
 
         if (!$conveyorSync['success']) {
@@ -84,10 +84,10 @@ class AssySchedulerService
             ];
         }
 
-        Log::info('Kapasitas conveyor diperbarui dari SIREP sebelum generate', [
-            'diperbarui' => $conveyorSync['diperbarui'],
-            'baru'       => $conveyorSync['baru'],
-            'hilang'     => $conveyorSync['hilang'],
+        Log::info('Daftar conveyor disamakan dengan SIREP sebelum generate', [
+            'ditambah'      => $conveyorSync['ditambah'],
+            'diperbarui'    => $conveyorSync['diperbarui'],
+            'dinonaktifkan' => $conveyorSync['dinonaktifkan'],
         ]);
 
         // ─── STEP 1: Ambil listing dari sumber aktif (API SIREP) → listing_stage ───
@@ -199,10 +199,11 @@ class AssySchedulerService
 
         $message = "Berhasil membuat {$generatedCount} schedule.";
 
-        if ($conveyorSync['baru']) {
+        if ($conveyorSync['ditambah'] || $conveyorSync['dinonaktifkan']) {
             $message .= sprintf(
-                ' %d conveyor ada di SIREP tetapi belum di e-Kanban; tambahkan dari Master Conveyor bila dipakai.',
-                $conveyorSync['baru']
+                ' Daftar conveyor disamakan dengan SIREP: %d baru, %d dinonaktifkan.',
+                $conveyorSync['ditambah'],
+                $conveyorSync['dinonaktifkan']
             );
         }
 
@@ -223,9 +224,8 @@ class AssySchedulerService
 
         if (!empty($belumTerjadwal)) {
             $message .= ' Sebagian listing belum terjadwal karena seluruh shift hari itu sudah '
-                . 'diverifikasi: ' . implode(', ', $belumTerjadwal) . '. Bila kanbannya belum '
-                . 'dicetak, unverify shift itu lalu generate ulang. Bila sudah dicetak, masukkan kekurangannya '
-                . 'lewat Listing Manual di hari berikutnya.';
+                . 'diverifikasi: ' . implode(', ', $belumTerjadwal) . '. Unverify shift terkait '
+                . 'lalu generate ulang untuk memasukkannya.';
         }
 
         // Rekonsiliasi kini satu-satunya jalan listing yang dibatalkan PPC keluar dari
@@ -246,9 +246,9 @@ class AssySchedulerService
             'sync_detail'      => $syncDetail,
             'sync_warnings'    => $syncWarnings,
             'conveyor_sync'    => [
-                'diperbarui' => $conveyorSync['diperbarui'],
-                'baru'       => $conveyorSync['baru'],
-                'hilang'     => $conveyorSync['hilang'],
+                'ditambah'      => $conveyorSync['ditambah'],
+                'diperbarui'    => $conveyorSync['diperbarui'],
+                'dinonaktifkan' => $conveyorSync['dinonaktifkan'],
             ],
             'capacity_missing' => array_values($capacityErrors),
             'conveyor_inactive' => array_values($conveyorErrors),
@@ -367,13 +367,6 @@ class AssySchedulerService
                         Log::warning("Conveyor not found: {$conveyorName}");
                     }
 
-                    continue;
-                }
-
-                // Conveyor generate per CO tidak punya jadwal rencana: kanbannya dibuat dari
-                // halaman Generate Kanban, dan baris rencana di sini akan bercampur dengan
-                // baris hasil generate.
-                if ($conveyor->isPerCo()) {
                     continue;
                 }
 
@@ -556,11 +549,14 @@ class AssySchedulerService
     public function deleteSchedules($startDate, $endDate, $conveyorId = null)
     {
         try {
-            // Hanya jadwal yang belum diverifikasi dan belum punya kanban. Shift terkunci dibuka lewat
-            // Unverify, hasil Generate Kanban per CO lewat Batal; keduanya mengembalikan saldonya.
-            $deletedCount = app(ScheduleCleanupService::class)->deleteUnlockedSchedulesInRange(
-                Carbon::parse($startDate)->startOfDay(), Carbon::parse($endDate)->endOfDay(), $conveyorId ? (int) $conveyorId : null
-            );
+            $query = AssySchedule::whereDate('schedule', '>=', $startDate)
+                ->whereDate('schedule', '<=', $endDate);
+
+            if ($conveyorId) {
+                $query->where('conveyor_id', $conveyorId);
+            }
+
+            $deletedCount = $query->delete();
 
             return [
                 'success' => true,
@@ -587,8 +583,7 @@ class AssySchedulerService
      */
     private function deleteExistingSchedules($startDate, $endDate, $conveyorId = null)
     {
-        $query = AssySchedule::whereBetween('schedule', [$startDate, $endDate])
-            ->whereNull('generation_id');
+        $query = AssySchedule::whereBetween('schedule', [$startDate, $endDate]);
         
         if ($conveyorId) {
             $query->where('conveyor_id', $conveyorId);
@@ -699,15 +694,6 @@ class AssySchedulerService
 
             $date = Carbon::parse($date);
             $conveyor = MasterConveyor::findOrFail($conveyorId);
-
-            if ($conveyor->isPerCo()) {
-                DB::rollBack();
-
-                return [
-                    'success' => false,
-                    'message' => "{$conveyor->conveyor} memakai Generate Kanban per CO; jadwalnya diatur di halaman Generate Kanban.",
-                ];
-            }
 
             // Collect all item IDs that are being updated
             $itemsToUpdateIds = [];

@@ -268,8 +268,10 @@ class MasterShikakeController extends Controller
                 $imageName = ImageHelper::resizeAndSave($image, 'uploads/shikake', 450);
                 $data['image_path'] = 'uploads/shikake/' . $imageName;
                 
-                // Gambar lama TIDAK dihapus: kanban yang sudah terbit mencetak salinan master
-                // (kanban_snapshot_shikake) yang masih menunjuk ke berkas itu.
+                // Delete old image if exists
+                if ($shikake->image_path && file_exists(public_path($shikake->image_path))) {
+                    unlink(public_path($shikake->image_path));
+                }
             }
             
             // Update main shikake record

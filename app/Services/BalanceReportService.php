@@ -31,13 +31,6 @@ use Carbon\Carbon;
  *
  * Only items that actually had activity on D are returned, so the report focuses
  * on rows whose balance changed and can be audited.
- *
- * Ledger Generate Kanban per CO (generation_id terisi) masuk ke tanggal generate itu
- * DILAKUKAN, bukan tanggal rakitnya. Generate per CO berjalan 2 CO sebelum rakit, jadi
- * generate untuk rakit besok terjadi hari ini, di sela defect dan addition hari ini.
- * Bila dikelompokkan menurut tanggal rakit, rantai balance_before/after satu tanggal
- * terselip kejadian tanggal lain dan kolom check menjadi tidak nol walaupun saldonya
- * benar. Ledger verifikasi lama tetap menurut tanggal jadwal.
  */
 class BalanceReportService
 {
@@ -63,19 +56,17 @@ class BalanceReportService
         };
 
         // ---- Generation ledger ----
-        // Dua query, bukan satu dengan OR, dan tanggal dibandingkan langsung (kolom DATE), supaya
-        // keduanya memakai index: OR atau DATE(kolom) memindai seluruh ledger setiap laporan dibuka.
-        $saring = fn ($q) => $q
-            ->when($conveyorId, fn ($w) => $w->where('conveyor_id', $conveyorId))
-            ->when(!$wantCircuit, fn ($w) => $w->where('item_type', '!=', KanbanGenerationLog::TYPE_CIRCUIT))
-            ->when(!$wantShikake, fn ($w) => $w->where('item_type', '!=', KanbanGenerationLog::TYPE_SHIKAKE))
-            ->orderBy('id')
-            ->get();
-        $ledger = $saring(KanbanGenerationLog::whereNull('generation_id')->where('schedule_date', $date))
-            ->concat($saring(KanbanGenerationLog::whereNotNull('generation_id')
-                ->where('created_at', '>=', $date . ' 00:00:00')
-                ->where('created_at', '<', Carbon::parse($date)->addDay()->format('Y-m-d') . ' 00:00:00')));
-        foreach ($ledger as $g) {
+        $genQuery = KanbanGenerationLog::whereDate('schedule_date', $date);
+        if ($conveyorId) {
+            $genQuery->where('conveyor_id', $conveyorId);
+        }
+        if (!$wantCircuit) {
+            $genQuery->where('item_type', '!=', KanbanGenerationLog::TYPE_CIRCUIT);
+        }
+        if (!$wantShikake) {
+            $genQuery->where('item_type', '!=', KanbanGenerationLog::TYPE_SHIKAKE);
+        }
+        foreach ($genQuery->get() as $g) {
             $key = $g->item_type . '|' . $g->conveyor_id . '|' . $g->master_id;
             $addEvent($key, [
                 'item_type'   => $g->item_type,
@@ -96,7 +87,7 @@ class BalanceReportService
 
         // ---- Addition logs ----
         if ($wantCircuit) {
-            $q = AdditionLogCircuit::where('addition_date', $date);
+            $q = AdditionLogCircuit::whereDate('addition_date', $date);
             if ($conveyorId) $q->where('conveyor_id', $conveyorId);
             foreach ($q->get() as $a) {
                 $key = 'circuit|' . $a->conveyor_id . '|' . $a->master_circuit_id;
@@ -108,7 +99,7 @@ class BalanceReportService
             }
         }
         if ($wantShikake) {
-            $q = AdditionLogShikake::where('addition_date', $date);
+            $q = AdditionLogShikake::whereDate('addition_date', $date);
             if ($conveyorId) $q->where('conveyor_id', $conveyorId);
             foreach ($q->get() as $a) {
                 $key = 'shikake|' . $a->conveyor_id . '|' . $a->master_shikake_id;
@@ -122,7 +113,7 @@ class BalanceReportService
 
         // ---- Defect logs ----
         if ($wantCircuit) {
-            $q = DefectLogCircuit::where('defect_date', $date);
+            $q = DefectLogCircuit::whereDate('defect_date', $date);
             if ($conveyorId) $q->where('conveyor_id', $conveyorId);
             foreach ($q->get() as $d) {
                 $key = 'circuit|' . $d->conveyor_id . '|' . $d->master_circuit_id;
@@ -134,7 +125,7 @@ class BalanceReportService
             }
         }
         if ($wantShikake) {
-            $q = DefectLogShikake::where('defect_date', $date);
+            $q = DefectLogShikake::whereDate('defect_date', $date);
             if ($conveyorId) $q->where('conveyor_id', $conveyorId);
             foreach ($q->get() as $d) {
                 $key = 'shikake|' . $d->conveyor_id . '|' . $d->master_shikake_id;
