@@ -281,7 +281,6 @@ class EkanbanCircuitController extends Controller
     private function generateCircuitCuttingBarcodes($circuit)
     {
         BarcodeHelper::generateCircuitBarcodes($circuit, 'barcode_kanban', 'cct_no', 'barcode_mesin', 'cct_code');
-        // qrcode_shikake unik per kanban -> data URI tanpa file (lihat generateQRCodeInline)
         if (!empty($circuit->qrcode_shikake)) {
             $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_shikake);
         }
@@ -296,10 +295,10 @@ class EkanbanCircuitController extends Controller
         BarcodeHelper::generateCircuitBarcodes($circuit, 'barcode_kanban', 'cct_no', 'barcode_mesin', 'cct_code');
 
         if (!empty($circuit->qrcode_ej_a)) {
-            $circuit->qr_ej_a_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_ej_a, 'circuit');
+            $circuit->qr_ej_a_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_ej_a);
         }
         if (!empty($circuit->qrcode_ej_b)) {
-            $circuit->qr_ej_b_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_ej_b, 'circuit');
+            $circuit->qr_ej_b_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_ej_b);
         }
     }
 
@@ -311,7 +310,7 @@ class EkanbanCircuitController extends Controller
     private function generateCircuitJamBarcodes($circuit)
     {
         if (!empty($circuit->qrcode_mesin)) {
-            $circuit->qr_mesin_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_mesin, 'circuit');
+            $circuit->qr_mesin_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_mesin);
         }
 
         if (!empty($circuit->barcode_kanban)) {
@@ -319,12 +318,12 @@ class EkanbanCircuitController extends Controller
         }
 
         if (!empty($circuit->qrcode_drawing)) {
-            $circuit->qr_drawing_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_drawing, 'circuit');
+            $circuit->qr_drawing_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_drawing);
         }
 
         foreach (['barcode_mesin', 'barcode_mesin_2'] as $field) {
             if (!empty($circuit->$field)) {
-                $circuit->{$field . '_path'} = BarcodeHelper::generateCode39Cached($circuit->$field, self::JAM_BARCODE_HEIGHT, 'circuit');
+                $circuit->{$field . '_path'} = BarcodeHelper::generateCode39Inline($circuit->$field, self::JAM_BARCODE_HEIGHT);
                 $circuit->{$field . '_data'} = BarcodeHelper::sanitizeCode39($circuit->$field);
                 $circuit->{$field . '_width'} = BarcodeHelper::code39Width($circuit->$field);
             }
@@ -353,7 +352,7 @@ class EkanbanCircuitController extends Controller
 
         foreach (['barcode_process' => 'qr_process_path', 'barcode_process_2' => 'qr_process_2_path'] as $field => $pathField) {
             if (!empty($circuit->$field)) {
-                $circuit->$pathField = BarcodeHelper::generateQRCodeCached($circuit->$field, 'circuit');
+                $circuit->$pathField = BarcodeHelper::generateQRCodeInline($circuit->$field);
             }
         }
 
@@ -361,7 +360,7 @@ class EkanbanCircuitController extends Controller
         // sudah diketik operator di Excel master, jadi tidak digabung lagi di sini.
         $storeCode = self::addressStoreBarcodeData($circuit->to_store ?? null);
         if ($storeCode !== null) {
-            $circuit->barcode_store_path = BarcodeHelper::generateCode39Cached($storeCode, self::MINICOAX_STORE_BARCODE_HEIGHT, 'circuit');
+            $circuit->barcode_store_path = BarcodeHelper::generateCode39Inline($storeCode, self::MINICOAX_STORE_BARCODE_HEIGHT);
             $circuit->barcode_store_data = $storeCode;
             $circuit->barcode_store_width = BarcodeHelper::code39Width($storeCode);
         }
@@ -393,10 +392,10 @@ class EkanbanCircuitController extends Controller
         $this->generateKanbanQr($circuit);
 
         if (!empty($circuit->qrcode_mesin)) {
-            $circuit->qr_mesin_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_mesin, 'circuit');
+            $circuit->qr_mesin_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_mesin);
         }
         if (!empty($circuit->qrcode_drawing)) {
-            $circuit->qr_drawing_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_drawing, 'circuit');
+            $circuit->qr_drawing_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_drawing);
         }
     }
 
@@ -406,7 +405,7 @@ class EkanbanCircuitController extends Controller
      */
     private function generateCircuitTwistBarcodes($circuit)
     {
-        // QR code for barcode_kanban (bottom-left) - unik per kanban, data URI tanpa file
+        // QR code for barcode_kanban (bottom-left)
         if (!empty($circuit->barcode_kanban)) {
             $circuit->qr_code_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_kanban);
         }
@@ -417,37 +416,36 @@ class EkanbanCircuitController extends Controller
 
         // Linear barcode for barcode_mesin (top-right)
         if (!empty($circuit->barcode_mesin)) {
-            $circuit->barcode_mesin_path = BarcodeHelper::generateCode39Cached($circuit->barcode_mesin, $twistBarcodeHeight, 'circuit');
+            $circuit->barcode_mesin_path = BarcodeHelper::generateCode39Inline($circuit->barcode_mesin, $twistBarcodeHeight);
             $circuit->barcode_mesin_data = BarcodeHelper::sanitizeCode39($circuit->barcode_mesin);
             $circuit->barcode_mesin_width = BarcodeHelper::code39Width($circuit->barcode_mesin);
         }
 
         // QR code for barcode_shikake (static from master, bottom-right)
         if (!empty($circuit->barcode_shikake)) {
-            $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeCached($circuit->barcode_shikake, 'circuit');
+            $circuit->qr_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->barcode_shikake);
         }
 
         // QR code for qrcode_shikake (generated, same format as barcode_kanban but with shikake_code)
-        // - unik per kanban, data URI tanpa file
         if (!empty($circuit->qrcode_shikake)) {
             $circuit->qr_qrcode_shikake_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_shikake);
         }
 
         // Linear barcode for barcode_process (section A/B right side)
         if (!empty($circuit->barcode_process)) {
-            $circuit->barcode_process_path = BarcodeHelper::generateCode39Cached($circuit->barcode_process, $twistBarcodeHeight, 'circuit');
+            $circuit->barcode_process_path = BarcodeHelper::generateCode39Inline($circuit->barcode_process, $twistBarcodeHeight);
         }
 
         // Linear barcode for barcode_twist (replaces barcode_process in twist print)
         if (!empty($circuit->barcode_twist)) {
-            $circuit->barcode_twist_path = BarcodeHelper::generateCode39Cached($circuit->barcode_twist, $twistBarcodeHeight, 'circuit');
+            $circuit->barcode_twist_path = BarcodeHelper::generateCode39Inline($circuit->barcode_twist, $twistBarcodeHeight);
             $circuit->barcode_twist_data = BarcodeHelper::sanitizeCode39($circuit->barcode_twist);
             $circuit->barcode_twist_width = BarcodeHelper::code39Width($circuit->barcode_twist);
         }
 
         // QR code for qrcode_drawing (replaces qrcode_shikake in twist print)
         if (!empty($circuit->qrcode_drawing)) {
-            $circuit->qr_qrcode_drawing_path = BarcodeHelper::generateQRCodeCached($circuit->qrcode_drawing, 'circuit');
+            $circuit->qr_qrcode_drawing_path = BarcodeHelper::generateQRCodeInline($circuit->qrcode_drawing);
         }
     }
 

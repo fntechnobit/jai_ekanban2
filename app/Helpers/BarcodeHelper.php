@@ -2,24 +2,32 @@
 
 namespace App\Helpers;
 
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
-use Picqer\Barcode\BarcodeGeneratorPNG;
 use Picqer\Barcode\Types\TypeCode39;
 
 class BarcodeHelper
 {
     /**
-     * QR yang isinya unik per kanban (barcode_kanban, qrcode_shikake) sebagai data URI,
-     * TANPA file cache. Dulu setiap kanban meninggalkan satu PNG di storage/app/public/
-     * cache - tidak pernah terpakai lagi, sampai ±1,5 juta file dalam satu folder dan print
-     * ikut melambat (22-12-2026). Gambarnya identik dengan versi cache (renderQrDataUri yang
-     * sama); bedanya hanya dikirim di dalam HTML tiket, jadi browser juga tidak perlu
-     * mengunduhnya terpisah. QR dari master tetap memakai generateQRCodeCached.
+     * Semua QR dan barcode tiket dikirim sebagai data URI di dalam HTML tiket. TIDAK ADA
+     * yang disimpan sebagai file. Dulu tiap kode meninggalkan satu PNG di storage/app/
+     * public/cache yang tidak pernah dihapus, sampai ±1,5 juta file dalam satu folder dan
+     * print ikut melambat (22-12-2026). Jangan menambahkan cache file lagi di sini.
      *
-     * @return string|null data URI PNG, atau null bila teks kosong / gagal dibuat
+     * Kode yang sama (QR/barcode dari master berulang di tiap issue) digambar sekali per
+     * permintaan. Dibatasi supaya memori tidak membengkak pada proses yang berjalan lama.
+     *
+     * @var array<string, string>
+     */
+    private static array $sudahDibuat = [];
+
+    private const MAKS_DIINGAT = 2000;
+
+    /**
+     * QR sebagai data URI PNG.
+     *
+     * @return string|null null bila teks kosong / gagal dibuat
      */
     public static function generateQRCodeInline($text)
     {
@@ -28,14 +36,26 @@ class BarcodeHelper
         }
 
         try {
-            return self::renderQrDataUri((string) $text);
+            return self::sekali('QR|' . $text, fn () => self::renderQrDataUri((string) $text));
         } catch (\Throwable $e) {
             Log::error('QR generation failed: ' . $e->getMessage() . ' | data: ' . $text);
             return null;
         }
     }
 
-    /** Satu-satunya tempat setting QR - dipakai versi inline maupun cache. */
+    private static function sekali(string $kunci, callable $buat): string
+    {
+        if (isset(self::$sudahDibuat[$kunci])) {
+            return self::$sudahDibuat[$kunci];
+        }
+        if (count(self::$sudahDibuat) >= self::MAKS_DIINGAT) {
+            self::$sudahDibuat = [];
+        }
+
+        return self::$sudahDibuat[$kunci] = $buat();
+    }
+
+    /** Satu-satunya tempat setting QR. */
     private static function renderQrDataUri(string $text): string
     {
         $options = new QROptions([
@@ -45,130 +65,6 @@ class BarcodeHelper
         ]);
 
         return (new QRCode($options))->render($text);
-    }
-
-    /**
-     * Generate cached QR code - reuses existing if same content
-     *
-     * @param string $text Text to encode in QR code
-     * @param string $subfolder Subfolder within cache directory
-     * @return string|null Storage path to QR code image or null on failure
-     */
-    public static function generateQRCodeCached($text, $subfolder = 'qr')
-    {
-        if (empty($text)) {
-            return null;
-        }
-
-        try {
-            // Create hash-based filename for caching
-            $hash = md5($text);
-            $filename = "qr_{$hash}.png";
-            $cachePath = "cache/{$subfolder}/{$filename}";
-            $fullPath = storage_path("app/public/{$cachePath}");
-            
-            // Cache dipakai hanya bila file-nya PNG utuh. File 0 byte / terpotong (disk penuh,
-            // proses terhenti saat menulis) dulu dianggap valid selamanya, sehingga QR itu
-            // tidak pernah tampil lagi sampai file dihapus manual.
-            if (self::isValidPng($fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
-
-            // Generate new QR code
-            $qrCodeDataUri = self::renderQrDataUri((string) $text);
-            
-            // Extract and save
-            $qrCodeData = explode(',', $qrCodeDataUri)[1];
-            $qrCodeBinary = base64_decode($qrCodeData);
-            
-            // Ensure directory exists
-            $dir = dirname($fullPath);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
-            }
-            
-            // Tulis ke file sementara lalu rename, supaya request lain tidak pernah membaca
-            // PNG yang baru setengah tertulis. Kalau cache gagal ditulis, QR tetap dikirim
-            // sebagai data URI - tiket tidak boleh tercetak tanpa QR.
-            $tmpPath = $fullPath . '.' . uniqid('', true) . '.tmp';
-            if (@file_put_contents($tmpPath, $qrCodeBinary) === strlen($qrCodeBinary) && @rename($tmpPath, $fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
-            @unlink($tmpPath);
-            Log::warning('QR cache tidak bisa ditulis, memakai data URI: ' . $cachePath);
-
-            return $qrCodeDataUri;
-        } catch (\Throwable $e) {
-            Log::error('QR generation failed: ' . $e->getMessage() . ' | data: ' . $text);
-            return null;
-        }
-    }
-
-    /** True bila file ada, diawali signature PNG dan diakhiri chunk IEND (tidak terpotong). */
-    private static function isValidPng(string $path): bool
-    {
-        if (!is_file($path) || filesize($path) < 67) {
-            return false;
-        }
-
-        $fh = @fopen($path, 'rb');
-        if (!$fh) {
-            return false;
-        }
-        $head = fread($fh, 8);
-        fseek($fh, -8, SEEK_END);
-        $tail = fread($fh, 8);
-        fclose($fh);
-
-        return $head === "\x89PNG\r\n\x1a\n" && substr($tail, 0, 4) === 'IEND';
-    }
-
-    /**
-     * Generate cached barcode - reuses existing if same content
-     *
-     * @param string $data Data to encode in barcode
-     * @param int $type Barcode type (default: CODE_128)
-     * @param int $widthFactor Width factor for barcode
-     * @param int $height Height of barcode in pixels
-     * @param string $subfolder Subfolder within cache directory
-     * @return string|null Storage path to barcode image or null on failure
-     */
-    public static function generateBarcodeCached($data, $type = null, $widthFactor = 3, $height = 80, $subfolder = 'barcode')
-    {
-        if (empty($data)) {
-            return null;
-        }
-
-        try {
-            // Create hash-based filename including generation parameters
-            $generator = new BarcodeGeneratorPNG();
-            $barcodeType = $type ?? $generator::TYPE_CODE_128;
-            $hash = md5($data . $barcodeType . $widthFactor . $height);
-            $filename = "barcode_{$hash}.png";
-            $cachePath = "cache/{$subfolder}/{$filename}";
-            $fullPath = storage_path("app/public/{$cachePath}");
-            
-            // Check if cached version exists
-            if (file_exists($fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
-
-            // Generate new barcode
-            $barcode = $generator->getBarcode($data, $barcodeType, $widthFactor, $height);
-            
-            // Ensure directory exists
-            $dir = dirname($fullPath);
-            if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
-            }
-            
-            Storage::disk('public')->put($cachePath, $barcode);
-            
-            return asset("storage/{$cachePath}");
-        } catch (\Exception $e) {
-            Log::error('Barcode generation failed: ' . $e->getMessage());
-            return null;
-        }
     }
 
     /**
@@ -226,15 +122,15 @@ class BarcodeHelper
     }
 
     /**
-     * Generate cached Code 39 barcode PNG dengan lebar bar sempit/lebar sendiri.
+     * Barcode Code 39 sebagai data URI PNG, dengan lebar bar sempit/lebar sendiri.
      *
      * Pola bar diambil dari picqer (TypeCode39, modul 1 = sempit, 3 = lebar),
      * lalu digambar ulang dengan GD memakai lebar dot $narrow/$wide. PNG tidak
      * punya margin putih - quiet zone harus datang dari padding cell.
      *
-     * @return string|null URL gambar, atau null bila data kosong / tidak valid
+     * @return string|null data URI PNG, atau null bila data kosong / tidak valid
      */
-    public static function generateCode39Cached($data, $height = self::CODE39_HEIGHT, $subfolder = 'barcode', $narrow = self::CODE39_NARROW, $wide = self::CODE39_WIDE)
+    public static function generateCode39Inline($data, $height = self::CODE39_HEIGHT, $narrow = self::CODE39_NARROW, $wide = self::CODE39_WIDE)
     {
         $clean = self::sanitizeCode39($data);
         if ($clean === null) {
@@ -245,154 +141,52 @@ class BarcodeHelper
         }
 
         try {
-            $hash = md5('C39|' . $clean . '|' . $narrow . '|' . $wide . '|' . $height);
-            $cachePath = "cache/{$subfolder}/barcode39_{$hash}.png";
-            $fullPath = storage_path("app/public/{$cachePath}");
-
-            if (file_exists($fullPath)) {
-                return asset("storage/{$cachePath}");
-            }
-
-            $bars = (new TypeCode39())->getBarcode($clean)->getBars();
-            // picqer menambahkan celah antar-karakter setelah '*' terakhir juga;
-            // buang supaya PNG berakhir tepat di bar terakhir.
-            if (!empty($bars) && !end($bars)->isBar()) {
-                array_pop($bars);
-            }
-
-            $toDots = fn($bar) => $bar->getWidth() > 1 ? $wide : $narrow;
-            $width = array_sum(array_map($toDots, $bars));
-
-            $img = imagecreate($width, $height);
-            $white = imagecolorallocate($img, 255, 255, 255);
-            $black = imagecolorallocate($img, 0, 0, 0);
-            imagefill($img, 0, 0, $white);
-
-            $x = 0;
-            foreach ($bars as $bar) {
-                $w = $toDots($bar);
-                if ($bar->isBar()) {
-                    imagefilledrectangle($img, $x, 0, $x + $w - 1, $height - 1, $black);
-                }
-                $x += $w;
-            }
-
-            ob_start();
-            imagepng($img);
-            $png = ob_get_clean();
-            imagedestroy($img);
-
-            Storage::disk('public')->put($cachePath, $png);
-
-            return asset("storage/{$cachePath}");
-        } catch (\Exception $e) {
-            Log::error('Code39 generation failed: ' . $e->getMessage());
+            return self::sekali(
+                implode('|', ['C39', $clean, $narrow, $wide, $height]),
+                fn () => self::renderCode39DataUri($clean, $height, $narrow, $wide)
+            );
+        } catch (\Throwable $e) {
+            Log::error('Code39 generation failed: ' . $e->getMessage() . ' | data: ' . $data);
             return null;
         }
     }
 
-    /**
-     * Generate QR code and save to storage
-     *
-     * @param string $text Text to encode in QR code
-     * @param int $circuitId Circuit ID for unique filename
-     * @return string|null Storage path to QR code image or null on failure
-     */
-    public static function generateQRCode($text, $circuitId)
+    private static function renderCode39DataUri(string $clean, int $height, int $narrow, int $wide): string
     {
-        if (empty($text)) {
-            return null;
+        $bars = (new TypeCode39())->getBarcode($clean)->getBars();
+        // picqer menambahkan celah antar-karakter setelah '*' terakhir juga;
+        // buang supaya PNG berakhir tepat di bar terakhir.
+        if (!empty($bars) && !end($bars)->isBar()) {
+            array_pop($bars);
         }
 
-        try {
-            $options = new QROptions([
-                'outputType' => QRCode::OUTPUT_IMAGE_PNG,
-                'scale' => 5,
-                'imageTransparent' => false
-            ]);
-            $qrcode = new QRCode($options);
-            $qrCodeDataUri = $qrcode->render($text);
-            
-            // Extract base64 data from data URI
-            $qrCodeData = explode(',', $qrCodeDataUri)[1];
-            $qrCodeBinary = base64_decode($qrCodeData);
-            
-            $qrPath = 'temp/qr_' . $circuitId . '_' . time() . rand(1000, 9999) . '.png';
-            Storage::disk('public')->put($qrPath, $qrCodeBinary);
-            
-            return asset('storage/' . $qrPath);
-        } catch (\Exception $e) {
-            Log::error('QR generation failed for circuit ' . $circuitId . ': ' . $e->getMessage());
-            return null;
-        }
-    }
+        $toDots = fn($bar) => $bar->getWidth() > 1 ? $wide : $narrow;
+        $width = array_sum(array_map($toDots, $bars));
 
-    /**
-     * Generate barcode and save to storage
-     *
-     * @param string $data Data to encode in barcode
-     * @param int $circuitId Circuit ID for unique filename
-     * @param int $type Barcode type (default: CODE_128)
-     * @param int $widthFactor Width factor for barcode
-     * @param int $height Height of barcode in pixels
-     * @return string|null Storage path to barcode image or null on failure
-     */
-    public static function generateBarcode($data, $circuitId, $type = null, $widthFactor = 3, $height = 80)
-    {
-        if (empty($data)) {
-            return null;
-        }
+        $img = imagecreate($width, $height);
+        $white = imagecolorallocate($img, 255, 255, 255);
+        $black = imagecolorallocate($img, 0, 0, 0);
+        imagefill($img, 0, 0, $white);
 
-        try {
-            $generator = new BarcodeGeneratorPNG();
-            $barcodeType = $type ?? $generator::TYPE_CODE_128;
-            $barcode = $generator->getBarcode($data, $barcodeType, $widthFactor, $height);
-            $barcodePath = 'temp/barcode_' . $circuitId . '_' . time() . rand(1000, 9999) . '.png';
-            Storage::disk('public')->put($barcodePath, $barcode);
-            
-            return asset('storage/' . $barcodePath);
-        } catch (\Exception $e) {
-            Log::error('Barcode generation failed for circuit ' . $circuitId . ': ' . $e->getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * Clean old cached barcode files (optional maintenance method)
-     *
-     * @param int $maxAge Maximum age in seconds (default: 7 days)
-     * @return int Number of files cleaned
-     */
-    public static function cleanOldCache($maxAge = 604800) // 7 days
-    {
-        $cleaned = 0;
-        $cacheDir = storage_path('app/public/cache');
-        
-        if (!is_dir($cacheDir)) {
-            return $cleaned;
-        }
-        
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($cacheDir),
-            \RecursiveIteratorIterator::LEAVES_ONLY
-        );
-        
-        foreach ($iterator as $file) {
-            if ($file->isFile() && 
-                (strpos($file->getFilename(), 'qr_') === 0 || strpos($file->getFilename(), 'barcode_') === 0)) {
-                
-                if (time() - $file->getMTime() > $maxAge) {
-                    unlink($file->getPathname());
-                    $cleaned++;
-                }
+        $x = 0;
+        foreach ($bars as $bar) {
+            $w = $toDots($bar);
+            if ($bar->isBar()) {
+                imagefilledrectangle($img, $x, 0, $x + $w - 1, $height - 1, $black);
             }
+            $x += $w;
         }
-        
-        return $cleaned;
+
+        ob_start();
+        imagepng($img);
+        $png = ob_get_clean();
+        imagedestroy($img);
+
+        return 'data:image/png;base64,' . base64_encode($png);
     }
 
     /**
-     * Generate both QR code and barcode for a circuit with caching optimization
+     * QR kanban dan barcode mesin (Code 39) untuk tiket circuit
      *
      * @param object $circuit Circuit object with necessary fields
      * @param string $qrTextField Field name for QR code text (default: 'barcode_kanban')
@@ -403,19 +197,16 @@ class BarcodeHelper
      */
     public static function generateCircuitBarcodes($circuit, $qrTextField = 'barcode_kanban', $qrFallbackField = 'cct_no', $barcodeField = 'barcode_mesin', $barcodeFallbackField = 'cct_code')
     {
-        // QR kanban unik per kanban -> data URI tanpa file. Cadangan (cct_no) berasal dari
-        // master dan berulang di banyak kanban, jadi tetap di-cache.
-        $qrPath = !empty($circuit->$qrTextField)
-            ? self::generateQRCodeInline($circuit->$qrTextField)
-            : (!empty($circuit->$qrFallbackField) ? self::generateQRCodeCached($circuit->$qrFallbackField, 'circuit') : null);
+        $qrPath = self::generateQRCodeInline(
+            !empty($circuit->$qrTextField) ? $circuit->$qrTextField : ($circuit->$qrFallbackField ?? null)
+        );
         if ($qrPath) {
             $circuit->qr_code_path = $qrPath;
         }
 
-        // Generate Barcode (Code 39) using cached method
         $barcodeData = !empty($circuit->$barcodeField) ? $circuit->$barcodeField : ($circuit->$barcodeFallbackField ?? '');
         if (!empty($barcodeData)) {
-            $barcodePath = self::generateCode39Cached($barcodeData, self::CODE39_HEIGHT, 'circuit');
+            $barcodePath = self::generateCode39Inline($barcodeData, self::CODE39_HEIGHT);
             if ($barcodePath) {
                 $circuit->barcode_path = $barcodePath;
                 $circuit->barcode_data = self::sanitizeCode39($barcodeData);

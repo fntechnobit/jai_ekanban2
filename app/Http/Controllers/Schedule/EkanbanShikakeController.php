@@ -252,7 +252,6 @@ class EkanbanShikakeController extends Controller
     private function generateShikakeBarcodes($shikake, $processData, $process)
     {
         // QR code for barcode_kanban (common for all processes)
-        // Unik per kanban -> data URI tanpa file (lihat BarcodeHelper::generateQRCodeInline)
         if (!empty($shikake->barcode_kanban)) {
             $shikake->qr_code_path = BarcodeHelper::generateQRCodeInline($shikake->barcode_kanban);
         }
@@ -261,12 +260,12 @@ class EkanbanShikakeController extends Controller
         if ($processData) {
             // QR code for barcode_shikake
             if (!empty($processData->barcode_shikake)) {
-                $processData->barcode_shikake_path = BarcodeHelper::generateQRCodeCached($processData->barcode_shikake, 'shikake');
+                $processData->barcode_shikake_path = BarcodeHelper::generateQRCodeInline($processData->barcode_shikake);
             }
 
             // QR code for qrcode_drawing (drawing QR - common to all processes)
             if (!empty($processData->qrcode_drawing)) {
-                $processData->qrcode_drawing_path = BarcodeHelper::generateQRCodeCached($processData->qrcode_drawing, 'shikake');
+                $processData->qrcode_drawing_path = BarcodeHelper::generateQRCodeInline($processData->qrcode_drawing);
             }
 
             // Barcode 1D memakai Code 39 dengan bar sempit 3 dot / lebar 7 dot
@@ -280,20 +279,20 @@ class EkanbanShikakeController extends Controller
             // memakai table-layout:auto sehingga lebarnya mengikuti barcode
             // (terpanjang "B-AK172.A" = 459px).
             if (!empty($processData->barcode_navigasi)) {
-                $processData->barcode_navigasi_path = BarcodeHelper::generateCode39Cached($processData->barcode_navigasi, self::NAVIGASI_BARCODE_HEIGHT, 'shikake');
+                $processData->barcode_navigasi_path = BarcodeHelper::generateCode39Inline($processData->barcode_navigasi, self::NAVIGASI_BARCODE_HEIGHT);
                 $processData->barcode_navigasi_data = BarcodeHelper::sanitizeCode39($processData->barcode_navigasi);
             }
 
             // Barcode for barcode_process (middle-right)
             if (!empty($processData->barcode_process)) {
-                $processData->barcode_process_path = BarcodeHelper::generateCode39Cached($processData->barcode_process, self::PROCESS_BARCODE_HEIGHT, 'shikake');
+                $processData->barcode_process_path = BarcodeHelper::generateCode39Inline($processData->barcode_process, self::PROCESS_BARCODE_HEIGHT);
                 $processData->barcode_process_data = BarcodeHelper::sanitizeCode39($processData->barcode_process);
             }
         }
 
         // Barcode for barcode_mesin (DBL CRIMP specific)
         if ($process === 'DBL CRIMP' && $processData && !empty($processData->barcode_mesin)) {
-            $processData->barcode_mesin_path = BarcodeHelper::generateCode39Cached($processData->barcode_mesin, self::PROCESS_BARCODE_HEIGHT, 'shikake');
+            $processData->barcode_mesin_path = BarcodeHelper::generateCode39Inline($processData->barcode_mesin, self::PROCESS_BARCODE_HEIGHT);
         }
 
     }
