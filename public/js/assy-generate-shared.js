@@ -150,8 +150,8 @@ function initAssyGenerateModal(opts) {
                 : 'Gagal terhubung ke API SIREP. Proses dihentikan, tidak ada sumber cadangan yang dicoba.');
             setStepSkipped(2, 'Dilewati karena step 1 gagal.');
         } else if (stepFailed === 'sync_conveyor') {
-            // Step 0 (samakan daftar conveyor) berhenti sebelum listing diambil.
-            setStepFail(1, msg || 'Daftar conveyor gagal disamakan dengan SIREP, listing belum sempat diambil.');
+            // Step 0 (ambil data conveyor SIREP) berhenti sebelum listing diambil.
+            setStepFail(1, msg || 'Data conveyor SIREP gagal diambil, listing belum sempat diambil.');
             setStepSkipped(2, 'Dilewati karena proses berhenti sebelum listing diambil.');
         } else if (stepFailed === 'unknown') {
             // Kesalahan tak terduga di server. Sebabnya belum tentu SIREP, jadi yang
@@ -402,7 +402,7 @@ function assyGenerateFailText(stepFailed, serverMsg) {
     }
 
     if (stepFailed === 'sync_conveyor') {
-        return 'Gagal menyamakan daftar conveyor dengan SIREP.';
+        return 'Gagal mengambil data conveyor dari SIREP.';
     }
 
     if (stepFailed === 'generate') {

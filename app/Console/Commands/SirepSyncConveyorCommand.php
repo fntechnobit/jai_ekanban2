@@ -6,21 +6,19 @@ use App\Services\SirepConveyorSyncService;
 use Illuminate\Console\Command;
 
 /**
- * Samakan daftar conveyor dengan API SIREP: tambah yang baru, perbarui yang ada,
- * nonaktifkan yang sudah tidak dikirim API.
+ * Perbarui kapasitas normal dan lembur conveyor dari API SIREP. Nama, status aktif, dan
+ * daftar conveyor tidak diubah.
  *
- * Aturan dan pencocokannya ada di SirepConveyorSyncService, dipakai bersama tombol
- * Sync di layar Master Conveyor supaya keduanya tidak pernah berbeda hasil.
- *
- * Secara bawaan perintah ini hanya menampilkan pratinjau. Tambahkan --apply
- * untuk benar-benar menulis ke master.
+ * Aturannya ada di SirepConveyorSyncService, dipakai bersama tombol Sync di layar Master
+ * Conveyor. Tanpa --apply perintah ini hanya menampilkan pratinjau. Kapasitas yang diisi
+ * manual tidak ditimpa; sinkronkan dari layar Master Conveyor bila memang mau diganti.
  */
 class SirepSyncConveyorCommand extends Command
 {
     protected $signature = 'sirep:sync-conveyor
                             {--apply : Tulis perubahan ke master_conveyor (tanpa ini hanya pratinjau)}';
 
-    protected $description = 'Samakan daftar & kapasitas conveyor dengan API SIREP';
+    protected $description = 'Perbarui kapasitas conveyor dari API SIREP';
 
     public function handle(SirepConveyorSyncService $syncer): int
     {
@@ -34,13 +32,14 @@ class SirepSyncConveyorCommand extends Command
         }
 
         $this->table(
-            ['Conveyor (SIREP)', 'Di master', 'Normal', 'Over (SIREP)', 'Kapasitas lama', 'Keterangan'],
+            ['Conveyor', 'Nama SIREP', 'Normal lama', 'Normal SIREP', 'Lembur lama', 'Lembur SIREP', 'Keterangan'],
             array_map(fn ($r) => [
-                $r['sirep_name'] ?? '-',
                 $r['conveyor'] ?? '-',
-                $r['normal_capacity'] ?? '-',
-                $r['overtime_capacity'] ?? '-',
+                $r['sirep_name'] ?? 'tidak ada',
                 $r['capacity_lama'] ?? '-',
+                $r['normal_capacity'] ?? '-',
+                $r['overtime_lama'] ?? '-',
+                $r['overtime_capacity'] ?? '-',
                 $r['status'],
             ], $result['rows'])
         );

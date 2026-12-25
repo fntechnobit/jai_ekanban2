@@ -159,22 +159,25 @@
                 </div>
 
                 <div class="doc-panel mt-4">
-                    <div class="doc-panel-title">Daftar conveyor sepenuhnya milik SIREP</div>
+                    <div class="doc-panel-title">Conveyor milik e-Kanban, kapasitasnya bisa ditarik dari SIREP</div>
+                    <p class="small mb-2">Conveyor ditambah, diubah, dan dihapus di menu Conveyor Data. Dari SIREP hanya
+                    <strong>kapasitas normal</strong> dan <strong>kapasitas lembur</strong> yang bisa ditarik, dan hanya bila
+                    tombol <em>Sync Kapasitas SIREP</em> ditekan: untuk satu baris atau semua conveyor. Conveyor dicocokkan lewat nama.</p>
                     <div class="table-responsive">
                         <table class="table table-sm align-middle mb-2">
                             <thead class="table-light">
                                 <tr><th style="width:38%">Keadaan di SIREP</th><th>Yang terjadi di sini</th></tr>
                             </thead>
                             <tbody>
-                                <tr><td>Conveyor baru muncul</td><td>Ditambahkan otomatis, langsung bisa dijadwalkan</td></tr>
-                                <tr><td>Nama atau kapasitas berubah</td><td>Diperbarui otomatis</td></tr>
-                                <tr><td>Conveyor tidak dikirim lagi</td><td><span class="badge bg-secondary">Nonaktif</span> &mdash; berhenti dijadwalkan, <strong>data lama tidak dihapus</strong></td></tr>
-                                <tr><td>Conveyor baru, tetapi kapasitasnya masih kosong di SIREP</td><td><span class="badge bg-light text-dark border">Dilewati</span> &mdash; tidak dibuatkan baris master. Tanpa kapasitas ia memang tidak bisa dijadwalkan, dan menambahkannya hanya melahirkan peringatan berulang setiap generate. Begitu SIREP mengisi kapasitasnya, ia masuk sendiri pada sinkronisasi berikutnya.</td></tr>
+                                <tr><td>Kapasitas berbeda</td><td>Tampil di popup sebagai nilai lama &rarr; baru, lalu diperbarui bila dicentang</td></tr>
+                                <tr><td>Kapasitas kosong atau 0</td><td>Data lama tetap dipakai</td></tr>
+                                <tr><td>Conveyor tidak ditemukan</td><td>Data lama tetap dipakai, status aktifnya tidak berubah</td></tr>
+                                <tr><td>Conveyor belum ada di e-Kanban</td><td>Hanya ditampilkan; tekan <strong>Tambahkan</strong> bila dipakai</td></tr>
                             </tbody>
                         </table>
                     </div>
-                    <p class="small text-muted mb-0">Conveyor tidak bisa ditambah atau dihapus manual. Yang masih diisi orang hanyalah
-                    Area, Family, Kode Conveyor SIREP, dan Pallet Qty &mdash; keterangan yang tidak dikirim SIREP.</p>
+                    <p class="small text-muted mb-0">Kapasitas juga bisa diisi manual lewat Edit. Kapasitas isian manual tidak dicentang
+                    otomatis di popup, dan membuat jadwal tidak pernah mengubah kapasitas.</p>
                 </div>
 
                 <div class="doc-panel mt-4">
@@ -361,8 +364,8 @@
                                     yang dipakai menilai <em>over</em> pada baris ini.</td>
                             </tr>
                             <tr>
-                                <td><span class="badge bg-danger">belum sinkron</span></td>
-                                <td>Kapasitas belum pernah ditarik dari SIREP. Conveyor ini <strong>dilewati</strong> saat pembuatan jadwal &mdash; hubungi PPC.</td>
+                                <td><span class="badge bg-danger">belum ada</span></td>
+                                <td>Kapasitas belum diisi. Conveyor ini <strong>dilewati</strong> saat pembuatan jadwal &mdash; isi atau tarik dari SIREP di menu Conveyor Data.</td>
                             </tr>
                             <tr>
                                 <td><span class="badge bg-danger">! over tanpa OT</span></td>
@@ -642,7 +645,7 @@ listing 331  &rarr;  S1 CO5 30, S2 CO5 31   lewat jatah    &rarr; <b>over</b></d
                             <p>Di layar verifikasi, kolom <strong>Capacity</strong> menampilkan tanggal kecil di bawah angkanya &mdash;
                             waktu kapasitas terakhir ditarik dari SIREP.</p>
                             <div class="doc-check-do"><span>Kalau tanggalnya sudah lama</span>
-                            minta admin menekan <em>Sync Conveyor SIREP</em> di menu Conveyor Data, lalu buat ulang jadwalnya.</div>
+                            minta admin menekan <em>Sync Kapasitas SIREP</em> di menu Conveyor Data, lalu buat ulang jadwalnya.</div>
                         </div>
                     </div>
                     <div class="col-lg-4">
@@ -761,7 +764,7 @@ sekarang S1 = <b>7YA1E 96</b>                      S2 = <b>7YA1B 80</b></div>
                     ditentukan sendiri: listing harian yang melebihi <code>overtime_capacity</code> memecah hari itu
                     menjadi dua shift.</p>
                     <p class="small mb-0 text-muted">Tidak ada lagi angka shift yang perlu diisi atau dijaga
-                    kebenarannya. Kalau jadwal terasa terlalu padat, yang perlu diperiksa adalah kapasitas di SIREP.</p>
+                    kebenarannya. Kalau jadwal terasa terlalu padat, yang perlu diperiksa adalah kapasitas di menu Conveyor Data.</p>
                 </div>
 
                 <div class="doc-panel mb-3">
@@ -792,11 +795,10 @@ B3-ENG  cap  78    dulu 19/19/19/<b>21</b>    kini <b>21</b>/19/19/19</div>
                 </div>
 
                 <div class="doc-panel mb-3">
-                    <div class="doc-panel-title">Daftar conveyor mengikuti SIREP</div>
-                    <p class="small mb-0">Conveyor tidak lagi bisa ditambah atau dihapus manual. Yang baru di SIREP masuk
-                    otomatis, yang sudah tidak dikirim berstatus <span class="badge bg-secondary">Nonaktif</span> dan berhenti
-                    dijadwalkan &mdash; datanya tidak dihapus. Kapasitas juga ditarik dari SIREP; yang tersisa untuk diisi
-                    orang hanya Area, Family, Kode Conveyor SIREP, dan Pallet Qty.</p>
+                    <div class="doc-panel-title">Conveyor dan kapasitas bisa diubah di e-Kanban</div>
+                    <p class="small mb-0">Conveyor bisa ditambah, diubah, dan dihapus (bila belum dipakai) di menu Conveyor Data.
+                    Kapasitas normal dan lembur bisa diisi manual atau ditarik dari SIREP dengan memilih conveyornya.
+                    Membuat jadwal tidak lagi mengubah kapasitas maupun status conveyor.</p>
                 </div>
 
                 <div class="doc-panel mb-3">

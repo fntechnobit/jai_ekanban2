@@ -65,18 +65,17 @@ class AssySchedulerService
         $startDate = Carbon::parse($startDate)->startOfDay();
         $endDate   = Carbon::parse($endDate)->endOfDay();
 
-        // ─── STEP 0: Samakan daftar conveyor dengan SIREP lebih dulu ───────────
-        // Listing datang per nama conveyor, jadi master harus sudah mencerminkan
-        // keadaan SIREP sebelum listing diproses. Tanpa ini, conveyor yang baru
-        // dibuat PPC hari ini listingnya akan terbuang karena belum ada padanannya,
-        // dan conveyor yang sudah dihapus PPC masih ikut terjadwal.
-        $conveyorSync = $this->conveyorSync->sync(true);
+        // ─── STEP 0: Bandingkan kapasitas conveyor dengan SIREP ───────────────
+        // Hanya membandingkan. Kapasitas dipakai apa adanya dari master: menulisnya di sini
+        // akan menimpa isian manual dan pilihan user di popup Sync Master Conveyor. Bila
+        // SIREP tidak bisa dihubungi, proses berhenti di sini sebelum listing diambil.
+        $conveyorSync = $this->conveyorSync->sync(false);
 
         if (!$conveyorSync['success']) {
             return [
                 'success'     => false,
                 'step_failed' => 'sync_conveyor',
-                'message'     => 'Gagal menyamakan daftar conveyor dengan SIREP: '
+                'message'     => 'Gagal mengambil data conveyor dari SIREP: '
                     . $conveyorSync['message']
                     . ' Proses generate dihentikan sebelum listing diambil.',
                 'sync_detail' => null,
@@ -84,10 +83,10 @@ class AssySchedulerService
             ];
         }
 
-        Log::info('Daftar conveyor disamakan dengan SIREP sebelum generate', [
-            'ditambah'      => $conveyorSync['ditambah'],
-            'diperbarui'    => $conveyorSync['diperbarui'],
-            'dinonaktifkan' => $conveyorSync['dinonaktifkan'],
+        Log::info('Kapasitas conveyor dibandingkan dengan SIREP sebelum generate', [
+            'berbeda' => $conveyorSync['diperbarui'],
+            'baru'    => $conveyorSync['baru'],
+            'hilang'  => $conveyorSync['hilang'],
         ]);
 
         // ─── STEP 1: Ambil listing dari sumber aktif (API SIREP) → listing_stage ───
@@ -199,27 +198,33 @@ class AssySchedulerService
 
         $message = "Berhasil membuat {$generatedCount} schedule.";
 
-        if ($conveyorSync['ditambah'] || $conveyorSync['dinonaktifkan']) {
+        if ($conveyorSync['diperbarui']) {
             $message .= sprintf(
-                ' Daftar conveyor disamakan dengan SIREP: %d baru, %d dinonaktifkan.',
-                $conveyorSync['ditambah'],
-                $conveyorSync['dinonaktifkan']
+                ' Kapasitas %d conveyor berbeda dengan SIREP; perbarui dari Master Conveyor bila perlu.',
+                $conveyorSync['diperbarui']
+            );
+        }
+
+        if ($conveyorSync['baru']) {
+            $message .= sprintf(
+                ' %d conveyor ada di SIREP tetapi belum di e-Kanban; tambahkan dari Master Conveyor bila dipakai.',
+                $conveyorSync['baru']
             );
         }
 
         if (!empty($capacityErrors)) {
-            $message .= ' Dilewati karena kapasitas SIREP belum tersinkron: '
+            $message .= ' Dilewati karena kapasitasnya belum diisi di Master Conveyor: '
                 . implode(', ', $capacityErrors) . '.';
         }
 
         if (!empty($conveyorErrors)) {
-            $message .= ' Dilewati karena sudah tidak terdaftar di SIREP: '
+            $message .= ' Dilewati karena nonaktif di Master Conveyor: '
                 . implode(', ', $conveyorErrors) . '.';
         }
 
         if (!empty($ambangCadangan)) {
-            $message .= ' Dijadwalkan tanpa jatah lembur karena SIREP belum mengirim '
-                . 'overtime_capacity: ' . implode(', ', $ambangCadangan) . '.';
+            $message .= ' Dijadwalkan tanpa jatah lembur karena kapasitas '
+                . 'lemburnya belum diisi: ' . implode(', ', $ambangCadangan) . '.';
         }
 
         if (!empty($belumTerjadwal)) {
@@ -246,9 +251,9 @@ class AssySchedulerService
             'sync_detail'      => $syncDetail,
             'sync_warnings'    => $syncWarnings,
             'conveyor_sync'    => [
-                'ditambah'      => $conveyorSync['ditambah'],
-                'diperbarui'    => $conveyorSync['diperbarui'],
-                'dinonaktifkan' => $conveyorSync['dinonaktifkan'],
+                'diperbarui' => $conveyorSync['diperbarui'],
+                'baru'       => $conveyorSync['baru'],
+                'hilang'     => $conveyorSync['hilang'],
             ],
             'capacity_missing' => array_values($capacityErrors),
             'conveyor_inactive' => array_values($conveyorErrors),
@@ -378,7 +383,7 @@ class AssySchedulerService
                 // menghasilkan jadwal yang salah diam-diam.
                 if ($shiftCapacity <= 0) {
                     $capacityErrors[$conveyorName] = $conveyorName;
-                    Log::warning('Conveyor dilewati: kapasitas SIREP belum tersinkron', [
+                    Log::warning('Conveyor dilewati: kapasitas belum diisi', [
                         'conveyor'      => $conveyorName,
                         'schedule_date' => $scheduleDate->format('Y-m-d'),
                     ]);

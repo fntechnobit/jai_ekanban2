@@ -27,8 +27,12 @@
 
                     <div class="mb-3">
                         <label for="conveyor">Conveyor</label>
-                        <input type="text" class="form-control form-control-sm" id="conveyor" readonly disabled>
-                        <small class="text-muted">Nama berasal dari SIREP dan diperbarui otomatis saat sinkronisasi.</small>
+                        <input type="text" class="form-control form-control-sm" id="conveyor" name="conveyor" maxlength="255" required>
+                        <small class="text-muted">
+                            Nama di e-Kanban, tercetak di tiket. Boleh berbeda dengan SIREP. Bila diganti,
+                            listing yang sudah ada ikut memakai nama baru.
+                        </small>
+                        <span class="text-danger error-text conveyor_error"></span>
                     </div>
 
                     <div class="mb-3">
@@ -44,12 +48,12 @@
                     <div class="row">
                         <div class="col-md-6">
                             <div class="mb-3">
-                                <label for="sirep_conveyor_code">Kode Conveyor SIREP</label>
+                                <label for="sirep_conveyor_code">Nama di SIREP</label>
                                 <input type="text" class="form-control form-control-sm" id="sirep_conveyor_code"
-                                       name="sirep_conveyor_code" placeholder="Kosongkan bila sama dengan nama conveyor">
+                                       name="sirep_conveyor_code" placeholder="Kosong = sama dengan nama conveyor">
                                 <small class="text-muted">
-                                    Diisi bila nama conveyor di SIREP berbeda dengan nama di sini.
-                                    Nilai inilah yang dicocokkan saat sinkronisasi kapasitas.
+                                    Isi bila namanya di SIREP berbeda. Dipakai untuk mengambil listing
+                                    dan mencocokkan kapasitas.
                                 </small>
                                 <span class="text-danger error-text sirep_conveyor_code_error"></span>
                             </div>
@@ -75,24 +79,35 @@
                     </div>
 
                     <div class="cv-status-row">
-                        <span class="cv-status-lab">Status</span>
-                        <span id="status_display" class="cv-status cv-status-on">Aktif</span>
+                        <label for="is_active" class="cv-status-lab mb-0">Status</label>
+                        <select class="form-select form-select-sm w-auto" id="is_active" name="is_active">
+                            <option value="1">Aktif</option>
+                            <option value="0">Nonaktif &mdash; tidak ikut dijadwalkan</option>
+                        </select>
+                        <small class="text-muted" id="deactivated_note"></small>
+                        <span class="text-danger error-text is_active_error"></span>
                     </div>
 
                     <div class="cv-panel">
-                        <div class="cv-panel-grid">
-                            <div>
-                                <span class="cv-panel-lab">Kapasitas / shift &mdash; dari SIREP</span>
-                                <span class="cv-panel-val" id="capacity_display">&mdash;</span>
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label for="capacity" class="cv-panel-lab">Kapasitas normal / shift</label>
+                                <input type="number" class="form-control form-control-sm" id="capacity" name="capacity" min="1">
+                                <span class="text-danger error-text capacity_error"></span>
                             </div>
-                            <div class="cv-panel-right">
-                                <span class="cv-panel-lab">Sinkron terakhir</span>
+                            <div class="col-md-4">
+                                <label for="overtime_capacity" class="cv-panel-lab">Kapasitas lembur / shift</label>
+                                <input type="number" class="form-control form-control-sm" id="overtime_capacity" name="overtime_capacity" min="1">
+                                <span class="text-danger error-text overtime_capacity_error"></span>
+                            </div>
+                            <div class="col-md-4">
+                                <span class="cv-panel-lab">Sinkron SIREP terakhir</span>
                                 <span class="cv-panel-val cv-panel-val-sm" id="capacity_synced_display">&mdash;</span>
                             </div>
                         </div>
                         <p class="cv-panel-note">
-                            Kapasitas ditarik dari API SIREP lewat tombol <strong>Sync Conveyor SIREP</strong>
-                            dan tidak dapat diubah di sini. Jumlah shift tidak diisi manual: ia dihitung per
+                            Kapasitas bisa diisi di sini atau ditarik lewat <strong>Sync Kapasitas SIREP</strong>.
+                            Tanpa kapasitas normal, conveyor tidak bisa dijadwalkan. Jumlah shift tidak diisi manual: ia dihitung per
                             tanggal saat generate &mdash; listing yang melampaui kapasitas lembur memecah hari
                             itu menjadi dua shift. Hari 1 shift dijadwalkan di <strong>Mulai Shift</strong>;
                             hari 2 shift selalu mulai dari shift 1.
@@ -111,19 +126,11 @@
                             font-size:.72rem; font-weight:700; letter-spacing:.08em;
                             text-transform:uppercase; color:#6B7C8C;
                         }
-                        .cv-status{ font-size:.84rem; font-weight:600; padding:3px 12px; border-radius:999px; }
-                        .cv-status-on{ background:#E3F5EA; color:#1B6B42; border:1px solid #B7E0C7; }
-                        .cv-status-off{ background:#F0F2F4; color:#5A6874; border:1px solid #D5DCE3; }
 
                         .cv-panel{
                             background:#F5F8FA; border:1px solid #D3DFE8;
                             border-left:4px solid #2C6FA8; border-radius:6px; padding:14px 16px;
                         }
-                        .cv-panel-grid{
-                            display:flex; justify-content:space-between; align-items:flex-start;
-                            gap:16px; flex-wrap:wrap;
-                        }
-                        .cv-panel-right{ text-align:right; }
                         .cv-panel-lab{
                             display:block; font-size:.7rem; font-weight:700; letter-spacing:.07em;
                             text-transform:uppercase; color:#6B7C8C; margin-bottom:3px;

@@ -104,6 +104,7 @@ Route::middleware('auth')->group(function () {
         // Jalur 3 segmen supaya tidak tertangkap route resource master-conveyor/{id}.
         Route::get('master-conveyor/sirep/preview', [MasterConveyorController::class, 'syncPreview'])->name('master-conveyor.sirep-preview');
         Route::post('master-conveyor/sirep/apply', [MasterConveyorController::class, 'syncApply'])->name('master-conveyor.sirep-apply');
+        Route::post('master-conveyor/sirep/add', [MasterConveyorController::class, 'syncAdd'])->name('master-conveyor.sirep-add');
         Route::get('master-conveyor/areas/data', [MasterConveyorController::class, 'getAreas'])->name('master-conveyor.areas');
         Route::get('master-conveyor/families/data', [MasterConveyorController::class, 'getFamilies'])->name('master-conveyor.families');
 

@@ -16,13 +16,17 @@ class MasterConveyor extends Model
     protected $areaColumn = 'master_area_id';
 
     /**
-     * `capacity`, `overtime_capacity` dan `capacity_synced_at` sengaja TIDAK ada di
-     * sini: ketiganya milik SIREP dan hanya boleh ditulis `sirep:sync-conveyor`,
-     * bukan lewat form master. `sirep_conveyor_code` tetap dapat diisi manual —
-     * itulah jembatan bagi conveyor yang namanya berbeda antara SIREP dan sini.
-     * `shift_start` juga lokal: SIREP tidak mengirimnya.
+     * `capacity` dan `overtime_capacity` diisi manual dari form atau ditarik lewat Sync SIREP.
+     * `capacity_synced_at` kosong sementara kapasitasnya terisi = kapasitas diisi manual.
+     * `sirep_conveyor_code` diisi bila nama di SIREP berbeda dengan nama di sini.
      */
     protected $fillable = [
+        'conveyor',
+        'is_active',
+        'deactivated_at',
+        'capacity',
+        'overtime_capacity',
+        'capacity_synced_at',
         'master_area_id',
         'sirep_conveyor_code',
         'pallet_qty',
@@ -40,7 +44,7 @@ class MasterConveyor extends Model
     ];
 
     /**
-     * Conveyor yang masih ada di SIREP. Hanya conveyor inilah yang boleh
+     * Conveyor yang aktif di e-Kanban. Hanya conveyor inilah yang boleh
      * dijadwalkan, diverifikasi, dan dicetak kanbannya.
      */
     public function scopeActive($query)
@@ -48,13 +52,13 @@ class MasterConveyor extends Model
         return $query->where('is_active', true);
     }
 
-    /** Siap dijadwalkan: masih di SIREP dan kapasitasnya sudah tersinkron. */
+    /** Siap dijadwalkan: aktif dan kapasitasnya sudah terisi. */
     public function isSchedulable(): bool
     {
         return (bool) $this->is_active && $this->hasSyncedCapacity();
     }
 
-    /** Kapasitas siap pakai hanya bila SIREP sudah pernah mengirimkannya. */
+    /** Kapasitas sudah terisi, dari SIREP maupun manual. */
     public function hasSyncedCapacity(): bool
     {
         return (int) ($this->capacity ?? 0) > 0;

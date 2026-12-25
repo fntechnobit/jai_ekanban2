@@ -20,8 +20,9 @@ class MasterConveyorController extends Controller
         $this->masterConveyorService = $masterConveyorService;
 
         $this->middleware('check.menu:master_conveyor,can_read')->only(['index', 'datatable', 'show', 'syncPreview']);
+        $this->middleware('check.menu:master_conveyor,can_create')->only(['store']);
         // Menulis kapasitas = mengubah master, jadi ikut izin update.
-        $this->middleware('check.menu:master_conveyor,can_update')->only(['syncApply']);
+        $this->middleware('check.menu:master_conveyor,can_update')->only(['syncApply', 'syncAdd']);
         $this->middleware('check.menu:master_conveyor,can_update')->only(['edit', 'update']);
         $this->middleware('check.menu:master_conveyor,can_delete')->only(['destroy']);
     }
@@ -44,22 +45,13 @@ class MasterConveyorController extends Controller
     }
 
     /**
-     * Pratinjau sinkronisasi kapasitas dari SIREP — tidak menulis apa pun.
-     * Dipisah dari syncApply agar user bisa melihat dampaknya sebelum menerapkan.
+     * Pratinjau sinkronisasi kapasitas dari SIREP; tidak menulis apa pun.
+     * `id` = satu conveyor (tombol sinkron di barisnya); tanpa `id` = semua conveyor.
      */
-    public function syncPreview(SirepConveyorSyncService $syncer)
+    public function syncPreview(Request $request, SirepConveyorSyncService $syncer)
     {
-        $result = $syncer->sync(false);
-
-        return $result['success']
-            ? ResponseHelper::success($result, $result['message'])
-            : ResponseHelper::error($result['message'], 422);
-    }
-
-    /** Terapkan sinkronisasi kapasitas dari SIREP ke master_conveyor. */
-    public function syncApply(SirepConveyorSyncService $syncer)
-    {
-        $result = $syncer->sync(true);
+        $data = $request->validate(['id' => ['nullable', 'integer']]);
+        $result = $syncer->sync(false, isset($data['id']) ? [(int) $data['id']] : null);
 
         return $result['success']
             ? ResponseHelper::success($result, $result['message'])
@@ -67,21 +59,45 @@ class MasterConveyorController extends Controller
     }
 
     /**
-     * Conveyor tidak dapat dibuat manual — daftarnya milik SIREP.
-     * Route-nya dipertahankan agar permintaan lama menerima penjelasan, bukan 404.
+     * Terapkan kapasitas SIREP ke conveyor yang dicentang. Tanpa `ids` (halaman versi lama yang
+     * masih terbuka) semua yang berubah diterapkan, kecuali kapasitas yang diisi manual.
      */
-    public function store()
+    public function syncApply(Request $request, SirepConveyorSyncService $syncer)
     {
-        return ResponseHelper::error(
-            'Conveyor tidak dapat ditambahkan manual. Daftar conveyor berasal dari API SIREP — '
-            . 'gunakan tombol "Sync Conveyor SIREP" untuk menariknya.',
-            422
-        );
+        $data = $request->validate([
+            'ids'   => ['sometimes', 'required', 'array', 'min:1'],
+            'ids.*' => ['integer'],
+        ], ['ids.required' => 'Pilih minimal satu conveyor.']);
+        $result = $syncer->sync(true, isset($data['ids']) ? array_map('intval', $data['ids']) : null);
+
+        return $result['success']
+            ? ResponseHelper::success($result, $result['message'])
+            : ResponseHelper::error($result['message'], 422);
     }
 
-    public function create()
+    /**
+     * Tambahkan satu conveyor yang ada di SIREP tetapi belum di master. Sinkronisasi
+     * tidak lagi menambahkannya sendiri; user memilihnya dari daftar pratinjau.
+     */
+    public function syncAdd(Request $request, SirepConveyorSyncService $syncer)
     {
-        return $this->store();
+        $data = $request->validate(['sirep_name' => ['required', 'string', 'max:255']]);
+        $result = $syncer->add($data['sirep_name']);
+
+        return $result['success']
+            ? ResponseHelper::success($result['conveyor'] ?? null, $result['message'])
+            : ResponseHelper::error($result['message'], 422);
+    }
+
+    public function store(MasterConveyorRequest $request)
+    {
+        try {
+            $conveyor = $this->masterConveyorService->create($request->validated());
+
+            return ResponseHelper::success($conveyor, "Conveyor {$conveyor->conveyor} ditambahkan.");
+        } catch (\Exception $e) {
+            return ResponseHelper::error($e->getMessage());
+        }
     }
 
     public function show($id)
@@ -123,27 +139,15 @@ class MasterConveyorController extends Controller
         }
     }
 
-    /**
-     * Penghapusan manual ditutup: conveyor yang tidak ada lagi di SIREP
-     * dinonaktifkan otomatis saat sinkronisasi, bukan dihapus, supaya jadwal
-     * dan kanban lamanya tetap dapat ditelusuri.
-     */
+    /** Conveyor yang sudah dipakai ditolak service; nonaktifkan dari form Edit. */
     public function destroy($id)
-    {
-        return ResponseHelper::error(
-            'Conveyor tidak dapat dihapus. Conveyor yang sudah tidak ada di SIREP akan '
-            . 'dinonaktifkan sendiri saat sinkronisasi.',
-            422
-        );
-    }
-
-    public function destroyLegacy($id)
     {
         try {
             $conveyor = $this->masterConveyorService->findById($id);
             $this->masterConveyorService->delete($conveyor);
-            return ResponseHelper::success(null, 'Conveyor deleted successfully');
-        } catch (\Exception $e) {
+
+            return ResponseHelper::success(null, "Conveyor {$conveyor->conveyor} dihapus.");
+        } catch (\DomainException $e) {
             return ResponseHelper::error($e->getMessage(), 422);
         }
     }

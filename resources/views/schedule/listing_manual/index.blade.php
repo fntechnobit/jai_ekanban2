@@ -360,7 +360,7 @@
                     info += ' · kapasitas/shift normal ' + esc(data.capacity)
                         + (data.overtime_capacity ? ', lembur ' + esc(data.overtime_capacity) : '');
                 } else {
-                    info += ' · <span class="text-danger">kapasitas SIREP belum tersinkron</span>';
+                    info += ' · <span class="text-danger">kapasitas belum diisi</span>';
                 }
 
                 $('#day-listing').html(html + '<div class="text-muted">' + info + '</div>');

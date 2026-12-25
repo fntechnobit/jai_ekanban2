@@ -188,21 +188,21 @@ class AssySchedulerController extends Controller
                 $cap      = $terkunci ? (int) $s->verified_capacity : (int) ($s->cv_capacity ?? 0);
 
                 if (empty($cap)) {
-                    return '<span class="badge bg-danger" title="Kapasitas belum pernah ditarik dari SIREP. '
-                        . 'Conveyor ini dilewati saat generate.">belum sinkron</span>';
+                    return '<span class="badge bg-danger" title="Kapasitas belum diisi di Master Conveyor. '
+                        . 'Conveyor ini dilewati saat generate.">belum ada</span>';
                 }
 
-                $judul = 'Kapasitas SIREP ' . number_format($cap) . '/shift';
+                $judul = 'Kapasitas ' . number_format($cap) . '/shift';
 
                 if (!$terkunci && !empty($s->cv_overtime_capacity)) {
-                    $judul .= ' · overtime SIREP ' . number_format($s->cv_overtime_capacity);
+                    $judul .= ' · lembur ' . number_format($s->cv_overtime_capacity);
                 }
 
                 $judul .= $terkunci
                     ? ' · nilai yang berlaku saat jadwal ini diverifikasi'
                     : ($s->cv_capacity_synced_at
                         ? ' · disinkron ' . Carbon::parse($s->cv_capacity_synced_at)->format('d M Y H:i')
-                        : ' · waktu sinkron tidak tercatat');
+                        : ' · diisi manual di Master Conveyor');
 
                 return '<span class="fw-semibold text-warning-emphasis" title="' . e($judul) . '">'
                     . number_format($cap) . '</span>';

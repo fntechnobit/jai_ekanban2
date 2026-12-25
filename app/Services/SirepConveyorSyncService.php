@@ -4,26 +4,30 @@ namespace App\Services;
 
 use App\Models\MasterConveyor;
 use App\Services\Listing\SirepApiClient;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Sinkronisasi daftar conveyor dari API SIREP ke master lokal.
+ * Sinkronisasi kapasitas conveyor dari API SIREP ke master lokal.
  *
- * SIREP adalah pemilik daftar conveyor. Sinkronisasi melakukan tiga hal:
+ * Yang ditulis HANYA normal_capacity (`capacity`) dan `overtime_capacity`. Nama, status
+ * aktif, dan daftar conveyor milik e-Kanban dan tidak pernah diubah dari sini:
  *
- *   TAMBAH     conveyor yang ada di API tetapi belum ada di sini
- *   PERBARUI   nama dan kapasitas conveyor yang sudah ada
- *   NONAKTIF   conveyor lokal yang tidak lagi muncul di API
+ *   conveyor baru di SIREP     ditampilkan; ditambahkan lewat add() bila dipilih
+ *   conveyor tidak ada di SIREP ditampilkan; kapasitas lamanya tetap dipakai
  *
- * Yang dinonaktifkan tidak dihapus: jadwal dan kanban lamanya harus tetap dapat
- * ditelusuri. Ia hanya berhenti ikut dijadwalkan dan diverifikasi.
+ * Nilai SIREP yang kosong, 0, atau bukan angka tidak pernah menimpa nilai lama. Aturan
+ * itu berlaku per kolom: lembur yang kosong tidak menghalangi kapasitas normal.
  *
- * Pencocokan memakai `sirep_conveyor_id` bila sudah pernah tercatat — id itu stabil
- * meski PPC mengganti nama conveyor. Untuk data lama yang belum punya id, dipakai
- * nama (atau `sirep_conveyor_code` bila diisi manual) sekali saja, lalu id-nya
- * disimpan supaya sinkronisasi berikutnya tidak lagi bergantung pada nama.
+ * Pencocokan HANYA memakai nama (keputusan 24-12-2026): nama SIREP yang tercatat
+ * (`sirep_conveyor_code`), atau nama lokal bila kosong. `sirep_conveyor_id` tidak pernah
+ * dipakai membandingkan: id yang bergeser di SIREP membuat conveyor menerima kapasitas
+ * milik conveyor lain. Bila PPC mengganti nama, isi Nama di SIREP lewat form Edit.
+ *
+ * Kapasitas juga bisa diisi manual dari form Edit; `capacity_synced_at` lalu kosong. Karena
+ * itu generate jadwal hanya memanggil sync(false): kapasitas berubah hanya bila diminta user.
  */
 class SirepConveyorSyncService
 {
@@ -34,281 +38,339 @@ class SirepConveyorSyncService
 
     /**
      * @param  bool  $apply  false = pratinjau saja, tidak ada yang ditulis
+     * @param  array<int, int>|null  $ids  id conveyor yang dipilih. null = semua conveyor; saat
+     *                                     diterapkan, kapasitas yang diisi manual tidak ditimpa.
      * @return array{
      *     success: bool, message: string, applied: bool,
      *     rows: array<int, array<string, mixed>>,
-     *     ditambah: int, diperbarui: int, dinonaktifkan: int, tanpa_kapasitas: int,
-     *     dilewati: int
+     *     diperbarui: int, baru: int, hilang: int, tanpa_kapasitas: int
      * }
      */
-    public function sync(bool $apply = false): array
+    public function sync(bool $apply = false, ?array $ids = null): array
     {
         try {
             $apiConveyors = $this->client->fetchConveyors();
         } catch (\Throwable $e) {
             Log::error('Sinkronisasi conveyor SIREP gagal', ['error' => $e->getMessage()]);
 
-            return $this->gagal('Tidak dapat mengambil daftar conveyor dari SIREP: ' . $e->getMessage());
+            return ['koneksi' => $e instanceof ConnectionException]
+                + $this->gagal('Tidak dapat mengambil daftar conveyor dari SIREP: ' . $e->getMessage());
         }
 
-        // Pengaman: respons kosong hampir pasti gangguan API, bukan "semua conveyor
-        // dihapus". Menonaktifkan seluruh master karenanya akan menghentikan produksi.
-        if (empty($apiConveyors)) {
-            return $this->gagal('API SIREP tidak mengembalikan satu conveyor pun. Sinkronisasi dibatalkan agar master tidak ikut dikosongkan.');
-        }
+        $api = [];
 
-        $rows = [];
-        $ditambah = $diperbarui = $tanpaKapasitas = $dilewati = 0;
-        $idTersentuh = [];
+        foreach ($apiConveyors as $item) {
+            $kunci = self::samakan($item['name'] ?? '');
 
-        $jalankan = function () use ($apiConveyors, $apply, &$rows, &$ditambah, &$diperbarui, &$tanpaKapasitas, &$dilewati, &$idTersentuh) {
-            foreach ($apiConveyors as $item) {
-                $nama    = trim((string) ($item['name'] ?? ''));
-                $sirepId = isset($item['id']) ? (int) $item['id'] : null;
-
-                if ($nama === '') {
-                    continue;
-                }
-
-                $normal   = $item['normal_capacity']   ?? null;
-                $overtime = $item['overtime_capacity'] ?? null;
-                $conveyor = $this->cocokkan($sirepId, $nama);
-
-                if ($normal === null) {
-                    $tanpaKapasitas++;
-                }
-
-                // Conveyor yang belum punya kapasitas apa pun di SIREP tidak dibuatkan
-                // baris master. Ia tidak dapat dijadwalkan (generate melewatinya karena
-                // capacity <= 0), jadi menambahkannya hanya menghasilkan master mati dan
-                // peringatan berulang pada setiap generate. Yang sudah terlanjur ada di
-                // master tetap diproses jalur di bawah supaya nama dan id SIREP-nya ikut
-                // terbarui, dan namanya tetap masuk daftar API sehingga tidak ikut
-                // dinonaktifkan.
-                if (!$conveyor && $normal === null && $overtime === null) {
-                    $dilewati++;
-                    $rows[] = $this->baris($nama, null, null, null, null, 'kapasitas kosong di SIREP — dilewati', 'dilewati');
-
-                    continue;
-                }
-
-                // ── Conveyor baru ────────────────────────────────────────────
-                if (!$conveyor) {
-                    $ditambah++;
-                    $rows[] = $this->baris($nama, null, $normal, $overtime, null, 'baru — akan ditambahkan', 'baru');
-
-                    if ($apply) {
-                        $baru = new MasterConveyor();
-                        $baru->conveyor          = $nama;
-                        $baru->sirep_conveyor_id = $sirepId;
-                        $baru->is_active         = true;
-                        $baru->deactivated_at    = null;
-                        $baru->capacity          = $normal !== null ? (int) $normal : null;
-                        $baru->overtime_capacity = $overtime !== null ? (int) $overtime : null;
-                        $baru->capacity_synced_at = $normal !== null ? now() : null;
-                        $baru->created_by        = Auth::id();
-                        $baru->save();
-
-                        $idTersentuh[] = $baru->id;
-                    }
-
-                    continue;
-                }
-
-                $idTersentuh[] = $conveyor->id;
-
-                // ── Conveyor yang sudah ada ──────────────────────────────────
-                $catatan = [];
-
-                if ((int) ($conveyor->sirep_conveyor_id ?? 0) !== (int) $sirepId) {
-                    $catatan[] = 'id SIREP dicatat';
-                }
-
-                if (trim((string) $conveyor->conveyor) !== $nama) {
-                    $catatan[] = "nama '{$conveyor->conveyor}' -> '{$nama}'";
-                }
-
-                if (!$conveyor->is_active) {
-                    $catatan[] = 'diaktifkan kembali';
-                }
-
-                $kapasitasLama = $conveyor->capacity !== null ? (int) $conveyor->capacity : null;
-
-                if ($normal !== null && $kapasitasLama !== (int) $normal) {
-                    $catatan[] = 'kapasitas ' . ($kapasitasLama ?? 'kosong') . ' -> ' . (int) $normal;
-                }
-
-                // overtime_capacity SIREP kini dipakai apa adanya sebagai ambang
-                // pemecahan shift dan batas CO5 (lihat ShiftCapacityCalculator), jadi
-                // perubahannya wajib tercatat. Ia hanya ikut ditulis bila kapasitas
-                // normal ada, sehingga catatannya memakai syarat yang sama.
-                if ($normal !== null) {
-                    $overtimeLama = $conveyor->overtime_capacity !== null ? (int) $conveyor->overtime_capacity : null;
-                    $overtimeBaru = $overtime !== null ? (int) $overtime : null;
-
-                    if ($overtimeLama !== $overtimeBaru) {
-                        $catatan[] = 'lembur ' . ($overtimeLama ?? 'kosong') . ' -> ' . ($overtimeBaru ?? 'kosong');
-                    }
-                }
-
-                $berubah = !empty($catatan);
-
-                if ($berubah) {
-                    $diperbarui++;
-                }
-
-                $rows[] = $this->baris(
-                    $nama,
-                    $conveyor->conveyor,
-                    $normal,
-                    $overtime,
-                    $kapasitasLama,
-                    $catatan ? implode('; ', $catatan) : 'sama',
-                    $berubah ? 'berubah' : 'sama'
-                );
-
-                if ($apply) {
-                    $conveyor->conveyor          = $nama;
-                    $conveyor->sirep_conveyor_id = $sirepId;
-                    $conveyor->is_active         = true;
-                    $conveyor->deactivated_at    = null;
-
-                    if ($normal !== null) {
-                        $conveyor->capacity           = (int) $normal;
-                        $conveyor->overtime_capacity  = $overtime !== null ? (int) $overtime : null;
-                        $conveyor->capacity_synced_at = now();
-                    }
-
-                    $conveyor->updated_by = Auth::id() ?? $conveyor->updated_by;
-                    $conveyor->save();
-                }
+            if ($kunci === '') {
+                continue;
             }
-        };
 
-        // ── Conveyor lokal yang tidak ada lagi di API ────────────────────────
-        $namaApi = collect($apiConveyors)
-            ->map(fn ($i) => trim((string) ($i['name'] ?? '')))
-            ->filter()
-            ->values();
+            // Nama ganda di SIREP: yang pertama dipakai, supaya kapasitasnya tidak berganti-ganti.
+            if (isset($api[$kunci])) {
+                Log::warning('Nama conveyor ganda di SIREP', ['nama' => $kunci, 'sirep_id' => $item['id'] ?? null]);
 
-        $idApi = collect($apiConveyors)
-            ->map(fn ($i) => isset($i['id']) ? (int) $i['id'] : null)
-            ->filter()
-            ->values();
+                continue;
+            }
 
-        $hilang = MasterConveyor::where('is_active', true)
-            ->where(function ($q) use ($namaApi, $idApi) {
-                $q->where(function ($q2) use ($idApi) {
-                    $q2->whereNotNull('sirep_conveyor_id')->whereNotIn('sirep_conveyor_id', $idApi->all());
-                })->orWhere(function ($q2) use ($namaApi) {
-                    $q2->whereNull('sirep_conveyor_id')->whereNotIn('conveyor', $namaApi->all());
-                });
-            })
+            $api[$kunci] = $item;
+        }
+
+        if ($api === []) {
+            return $this->gagal('API SIREP tidak mengembalikan satu conveyor pun. Kapasitas lama tetap dipakai.');
+        }
+
+        // Dibatasi area pengguna: yang tampil dan bisa diubah sama dengan isi tabelnya.
+        $master = MasterConveyor::query()
+            ->when($ids !== null, fn ($q) => $q->whereIn('id', $ids))
+            ->orderBy('conveyor')
             ->get();
 
-        foreach ($hilang as $c) {
-            $rows[] = $this->baris(
-                null,
-                $c->conveyor,
-                null,
-                null,
-                $c->capacity !== null ? (int) $c->capacity : null,
-                'tidak ada lagi di SIREP — akan dinonaktifkan',
-                'nonaktif'
-            );
+        $rows = [];
+        $jumlah = ['berubah' => 0, 'hilang' => 0, 'kosong' => 0];
+        $tulis = [];
+
+        foreach ($master as $conveyor) {
+            $baris = self::bandingkan($conveyor, $api[self::samakan($conveyor->sirepName())] ?? null);
+
+            // Conveyor nonaktif yang tidak ada di SIREP memang sudah tidak dipakai.
+            if ($baris['state'] === 'hilang' && !$conveyor->is_active && $ids === null) {
+                continue;
+            }
+
+            if ($apply && $baris['state'] === 'berubah') {
+                if ($ids === null && $baris['manual']) {
+                    $baris['status'] .= '; tidak ditimpa';
+                } else {
+                    $baris['diterapkan'] = true;
+                    $tulis[] = [$conveyor, $baris];
+                }
+            }
+
+            if (isset($jumlah[$baris['state']])) {
+                $jumlah[$baris['state']]++;
+            }
+
+            $rows[] = $baris;
         }
 
-        if ($apply) {
-            DB::transaction(function () use ($jalankan, $hilang) {
-                $jalankan();
+        // ── Ada di SIREP, belum di e-Kanban: hanya ditampilkan ────────────────
+        $baru = 0;
 
-                foreach ($hilang as $c) {
-                    $c->is_active      = false;
-                    $c->deactivated_at = now();
-                    $c->updated_by     = Auth::id() ?? $c->updated_by;
-                    $c->save();
+        if ($ids === null) {
+            $dikenal = $this->semua()->get()
+                ->mapWithKeys(fn (MasterConveyor $c) => [self::samakan($c->sirepName()) => true])
+                ->all();
+
+            foreach (array_diff_key($api, $dikenal) as $item) {
+                $baru++;
+                $rows[] = self::barisBaru($item);
+            }
+        }
+
+        $urutan = array_flip(['berubah', 'baru', 'hilang', 'kosong', 'sama']);
+        usort($rows, fn ($a, $b) => $urutan[$a['state']] <=> $urutan[$b['state']]);
+
+        if ($tulis) {
+            DB::transaction(function () use ($tulis) {
+                foreach ($tulis as [$conveyor, $baris]) {
+                    $conveyor->capacity           = $baris['normal_baru'];
+                    $conveyor->overtime_capacity  = $baris['overtime_baru'];
+                    $conveyor->capacity_synced_at = now();
+                    $conveyor->updated_by         = Auth::id() ?? $conveyor->updated_by;
+                    $conveyor->save();
                 }
             });
 
-            Log::info('Daftar conveyor disinkronkan dari SIREP', [
-                'ditambah'      => $ditambah,
-                'diperbarui'    => $diperbarui,
-                'dinonaktifkan' => $hilang->count(),
-                'oleh'          => Auth::id(),
+            Log::info('Kapasitas conveyor disinkronkan dari SIREP', [
+                'perubahan' => array_map(fn ($t) => $t[1]['conveyor'] . ': ' . $t[1]['status'], $tulis),
+                'oleh'      => Auth::id(),
             ]);
-        } else {
-            $jalankan();
         }
+
+        $diperbarui = $apply ? count($tulis) : $jumlah['berubah'];
 
         return [
             'success'         => true,
-            'message'         => $this->pesan($apply, $ditambah, $diperbarui, $hilang->count(), $tanpaKapasitas, $dilewati),
+            'message'         => $this->pesan($apply, $diperbarui, $baru, $jumlah['hilang'], $jumlah['kosong']),
             'applied'         => $apply,
             'rows'            => $rows,
-            'ditambah'        => $ditambah,
             'diperbarui'      => $diperbarui,
-            'dinonaktifkan'   => $hilang->count(),
-            'tanpa_kapasitas' => $tanpaKapasitas,
-            'dilewati'        => $dilewati,
+            'baru'            => $baru,
+            'hilang'          => $jumlah['hilang'],
+            'tanpa_kapasitas' => $jumlah['kosong'],
         ];
     }
 
     /**
-     * Cocokkan satu conveyor API ke master.
+     * Bandingkan kapasitas satu conveyor dengan data SIREP-nya, tanpa menulis apa pun.
      *
-     * Urutannya: id SIREP (paling stabil) → kode manual → nama. Conveyor nonaktif
-     * ikut dicari agar yang muncul kembali di API dapat diaktifkan lagi, bukan
-     * ditambahkan sebagai duplikat.
+     * @param  array<string, mixed>|null  $item  conveyor SIREP; null = tidak ada di SIREP
+     * @return array<string, mixed>
      */
-    private function cocokkan(?int $sirepId, string $nama): ?MasterConveyor
+    public static function bandingkan(MasterConveyor $conveyor, ?array $item): array
     {
-        if ($sirepId) {
-            $byId = MasterConveyor::where('sirep_conveyor_id', $sirepId)->first();
+        $normal       = self::angka($item['normal_capacity'] ?? null);
+        $overtime     = self::angka($item['overtime_capacity'] ?? null);
+        $normalLama   = $conveyor->capacity !== null ? (int) $conveyor->capacity : null;
+        $overtimeLama = $conveyor->overtime_capacity !== null ? (int) $conveyor->overtime_capacity : null;
+        $normalBaru   = $normal ?? $normalLama;
+        $overtimeBaru = $overtime ?? $overtimeLama;
+        $manual       = $normalLama !== null && $conveyor->capacity_synced_at === null;
 
-            if ($byId) {
-                return $byId;
-            }
+        $catatan = [];
+
+        if ($normalBaru !== $normalLama) {
+            $catatan[] = 'normal ' . ($normalLama ?? 'kosong') . ' → ' . $normalBaru;
         }
 
-        return MasterConveyor::whereNull('sirep_conveyor_id')
-            ->where(function ($q) use ($nama) {
-                $q->whereRaw('TRIM(sirep_conveyor_code) = ?', [$nama])
-                    ->orWhereRaw('TRIM(conveyor) = ?', [$nama]);
-            })
-            ->first();
-    }
+        if ($overtimeBaru !== $overtimeLama) {
+            $catatan[] = 'lembur ' . ($overtimeLama ?? 'kosong') . ' → ' . $overtimeBaru;
+        }
 
-    /** @return array<string, mixed> */
-    private function baris(?string $sirepName, ?string $lokal, $normal, $overtime, ?int $kapasitasLama, string $status, string $state): array
-    {
+        if ($catatan) {
+            $state = 'berubah';
+        } elseif ($item === null) {
+            $state = 'hilang';
+        } elseif ($normal === null && $overtime === null) {
+            $state = 'kosong';
+        } else {
+            $state = 'sama';
+        }
+
+        if ($state === 'hilang' || $state === 'kosong') {
+            $catatan[] = 'data lama tetap dipakai';
+        } elseif ($normal === null) {
+            $catatan[] = 'normal kosong di SIREP, data lama dipakai';
+        } elseif ($overtime === null) {
+            $catatan[] = 'lembur kosong di SIREP, data lama dipakai';
+        }
+
+        if ($normalBaru !== null && $overtimeBaru !== null && $overtimeBaru < $normalBaru) {
+            $catatan[] = 'perhatikan: lembur lebih kecil dari normal';
+        }
+
+        if ($manual) {
+            $catatan[] = 'diisi manual di e-Kanban';
+        }
+
+        if (!$conveyor->is_active) {
+            $catatan[] = 'nonaktif di e-Kanban';
+        }
+
         return [
-            'sirep_name'        => $sirepName,
-            'conveyor'          => $lokal,
-            'normal_capacity'   => $normal !== null ? (int) $normal : null,
-            'overtime_capacity' => $overtime !== null ? (int) $overtime : null,
-            'capacity_lama'     => $kapasitasLama,
-            'status'            => $status,
+            'id'                => $conveyor->id,
+            'conveyor'          => $conveyor->conveyor,
+            'sirep_name'        => $item !== null ? trim((string) $item['name']) : null,
+            'normal_capacity'   => $normal,
+            'overtime_capacity' => $overtime,
+            'capacity_lama'     => $normalLama,
+            'overtime_lama'     => $overtimeLama,
+            'normal_baru'       => $normalBaru,
+            'overtime_baru'     => $overtimeBaru,
+            'manual'            => $manual,
+            'diterapkan'        => false,
+            'status'            => $catatan ? implode('; ', $catatan) : 'sama',
             'state'             => $state,
         ];
     }
 
-    private function pesan(bool $apply, int $tambah, int $ubah, int $nonaktif, int $kosong, int $dilewati = 0): string
+    /**
+     * Tambahkan satu conveyor SIREP ke master. Nama lokal awalnya sama dengan nama
+     * SIREP dan dapat diubah sesudahnya dari form Edit.
+     *
+     * @return array{success: bool, message: string, conveyor?: MasterConveyor}
+     */
+    public function add(string $namaSirep): array
     {
-        $kata = $apply ? 'Sinkronisasi selesai' : 'Pratinjau';
-        $p = "{$kata}: {$tambah} conveyor baru, {$ubah} diperbarui, {$nonaktif} dinonaktifkan.";
-
-        if ($dilewati > 0) {
-            $p .= " {$dilewati} conveyor dilewati karena SIREP belum mengisi kapasitasnya sama sekali.";
+        try {
+            $apiConveyors = $this->client->fetchConveyors();
+        } catch (\Throwable $e) {
+            return ['success' => false, 'message' => 'Tidak dapat mengambil daftar conveyor dari SIREP: ' . $e->getMessage()];
         }
 
-        $kosongLain = max(0, $kosong - $dilewati);
+        $item = collect($apiConveyors)->first(fn ($c) => self::samakan($c['name'] ?? '') === self::samakan($namaSirep));
 
-        if ($kosongLain > 0) {
-            $p .= " {$kosongLain} conveyor di master kapasitasnya masih kosong di SIREP dan belum bisa dijadwalkan.";
+        if (!$item) {
+            return ['success' => false, 'message' => 'Conveyor tersebut tidak ada di SIREP.'];
         }
 
-        if ($apply) {
-            $p .= ' Jadwal yang sudah dibuat tidak ikut berubah.';
+        $nama    = trim((string) ($item['name'] ?? ''));
+        $sirepId = isset($item['id']) ? (int) $item['id'] : null;
+
+        if ($nama === '') {
+            return ['success' => false, 'message' => 'Conveyor SIREP tersebut tidak bernama.'];
+        }
+
+        return DB::transaction(function () use ($item, $nama, $sirepId) {
+            $ada = self::cocokkan($this->semua()->orderBy('id')->get(), $nama);
+
+            if ($ada) {
+                return ['success' => false, 'message' => "Conveyor SIREP {$nama} sudah ada di master sebagai {$ada->conveyor}."];
+            }
+
+            if ($this->semua()->whereRaw('TRIM(conveyor) = ?', [$nama])->exists()) {
+                return [
+                    'success' => false,
+                    'message' => "Nama {$nama} sudah dipakai conveyor lain di e-Kanban. Ganti dulu nama conveyor itu, lalu tambahkan lagi.",
+                ];
+            }
+
+            $normal   = self::angka($item['normal_capacity'] ?? null);
+            $overtime = self::angka($item['overtime_capacity'] ?? null);
+
+            $baru = new MasterConveyor();
+            $baru->conveyor            = $nama;
+            $baru->sirep_conveyor_id   = $sirepId;
+            $baru->sirep_conveyor_code = $nama;
+            $baru->is_active           = true;
+            $baru->deactivated_at      = null;
+            $baru->capacity            = $normal;
+            $baru->overtime_capacity   = $overtime;
+            $baru->capacity_synced_at  = $normal !== null ? now() : null;
+            $baru->created_by          = Auth::id();
+            $baru->save();
+
+            Log::info('Conveyor SIREP ditambahkan ke master', ['conveyor' => $nama, 'sirep_id' => $sirepId, 'oleh' => Auth::id()]);
+
+            return ['success' => true, 'message' => "Conveyor {$nama} ditambahkan.", 'conveyor' => $baru];
+        });
+    }
+
+    /**
+     * Cocokkan satu conveyor API ke master lewat namanya (MasterConveyor::sirepName). Conveyor
+     * nonaktif ikut dicari agar yang muncul kembali di API tidak dianggap baru. Bila beberapa
+     * conveyor memakai nama SIREP yang sama: yang aktif, lalu yang nama lokalnya sama, lalu yang terlama.
+     *
+     * @param  iterable<MasterConveyor>  $master  urut id
+     */
+    public static function cocokkan(iterable $master, string $nama): ?MasterConveyor
+    {
+        $cari = self::samakan($nama);
+
+        return collect($master)
+            ->filter(fn (MasterConveyor $c) => $cari !== '' && self::samakan($c->sirepName()) === $cari)
+            ->sortByDesc(fn (MasterConveyor $c) => ($c->is_active ? 2 : 0) + (self::samakan($c->conveyor) === $cari ? 1 : 0))
+            ->first();
+    }
+
+    /** Huruf besar/kecil dan spasi di tepi tidak membedakan conveyor. */
+    private static function samakan(?string $nama): string
+    {
+        return mb_strtoupper(trim((string) $nama));
+    }
+
+    /** Kapasitas SIREP yang layak dipakai; kosong, 0, negatif, atau bukan angka = tidak ada. */
+    private static function angka(mixed $nilai): ?int
+    {
+        return is_numeric($nilai) && (int) $nilai > 0 ? (int) $nilai : null;
+    }
+
+    /**
+     * Semua conveyor tanpa pembatasan area pengguna. Tanpa ini conveyor area lain
+     * tampak "baru" di SIREP bagi user satu area.
+     */
+    private function semua()
+    {
+        return MasterConveyor::withoutGlobalScope('restrictedByArea');
+    }
+
+    /** @param  array<string, mixed>  $item  conveyor SIREP yang belum ada di e-Kanban */
+    private static function barisBaru(array $item): array
+    {
+        return [
+            'id'                => null,
+            'conveyor'          => null,
+            'sirep_name'        => trim((string) $item['name']),
+            'normal_capacity'   => self::angka($item['normal_capacity'] ?? null),
+            'overtime_capacity' => self::angka($item['overtime_capacity'] ?? null),
+            'capacity_lama'     => null,
+            'overtime_lama'     => null,
+            'normal_baru'       => null,
+            'overtime_baru'     => null,
+            'manual'            => false,
+            'diterapkan'        => false,
+            'status'            => 'belum ada di e-Kanban',
+            'state'             => 'baru',
+        ];
+    }
+
+    private function pesan(bool $apply, int $ubah, int $baru, int $hilang, int $kosong): string
+    {
+        $p = $apply
+            ? "Kapasitas {$ubah} conveyor diperbarui dari SIREP. Jadwal yang sudah dibuat tidak ikut berubah."
+            : ($ubah > 0 ? "Kapasitas {$ubah} conveyor berbeda dengan SIREP." : 'Tidak ada kapasitas yang perlu diperbarui.');
+
+        if ($hilang > 0) {
+            $p .= " {$hilang} conveyor tidak ada di SIREP, data lama tetap dipakai.";
+        }
+
+        if ($kosong > 0) {
+            $p .= " {$kosong} conveyor kapasitasnya kosong atau 0 di SIREP, data lama tetap dipakai.";
+        }
+
+        if ($baru > 0) {
+            $p .= " {$baru} conveyor SIREP belum ada di e-Kanban.";
         }
 
         return $p;
@@ -322,11 +384,10 @@ class SirepConveyorSyncService
             'message'         => $pesan,
             'applied'         => false,
             'rows'            => [],
-            'ditambah'        => 0,
             'diperbarui'      => 0,
-            'dinonaktifkan'   => 0,
+            'baru'            => 0,
+            'hilang'          => 0,
             'tanpa_kapasitas' => 0,
-            'dilewati'        => 0,
         ];
     }
 }

@@ -85,17 +85,17 @@ class ScheduleVerificationController extends Controller
                 // Kapasitas milik SIREP. Tandai dengan jelas bila belum pernah
                 // tersinkron — jadwal conveyor seperti itu dilewati saat generate.
                 if (empty($schedule->capacity)) {
-                    return '<span class="badge bg-danger" title="Kapasitas belum pernah ditarik dari SIREP. '
-                        . 'Conveyor ini dilewati saat generate.">belum sinkron</span>';
+                    return '<span class="badge bg-danger" title="Kapasitas belum diisi di Master Conveyor. '
+                        . 'Conveyor ini dilewati saat generate.">belum ada</span>';
                 }
 
-                $judul = 'Kapasitas SIREP ' . number_format($schedule->capacity) . '/shift';
+                $judul = 'Kapasitas ' . number_format($schedule->capacity) . '/shift';
                 if (!empty($schedule->overtime_capacity)) {
-                    $judul .= ' · overtime SIREP ' . number_format($schedule->overtime_capacity);
+                    $judul .= ' · lembur ' . number_format($schedule->overtime_capacity);
                 }
                 $judul .= $schedule->capacity_synced_at
                     ? ' · disinkron ' . $schedule->capacity_synced_at
-                    : ' · waktu sinkron tidak tercatat';
+                    : ' · diisi manual di Master Conveyor';
 
                 return '<span class="fw-semibold text-warning-emphasis" title="' . e($judul) . '">'
                     . number_format($schedule->capacity) . '</span>';
