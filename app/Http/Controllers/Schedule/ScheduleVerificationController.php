@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Yajra\DataTables\Facades\DataTables;
 use Carbon\Carbon;
+use App\Support\AreaPindah;
 
 class ScheduleVerificationController extends Controller
 {
@@ -69,6 +70,7 @@ class ScheduleVerificationController extends Controller
 
         $schedules = $this->scheduleVerificationService->getDatatableQuery($startDate, $endDate, $conveyorId, $status);
         $isAdmin = Auth::user()->isAdmin();
+        $pindah = array_flip(AreaPindah::conveyorIds());
 
         return DataTables::of($schedules)
             ->addIndexColumn()
@@ -164,10 +166,24 @@ class ScheduleVerificationController extends Controller
                 }
                 return '<span class="badge bg-danger">Pending</span>';
             })
-            ->addColumn('action', function ($schedule) use ($isAdmin) {
+            ->addColumn('action', function ($schedule) use ($isAdmin, $pindah) {
                 if (!$schedule->has_assy) {
                     // No Data — nothing exists yet to verify, detail, or unverify.
                     return '-';
+                }
+                if (isset($pindah[$schedule->conveyor_id])) {
+                    return '<div class="btn-group" role="group">
+                        <button type="button" class="btn btn-info btn-sm text-white btn-detail"
+                            data-conveyor-id="' . $schedule->conveyor_id . '"
+                            data-date="' . $schedule->schedule_date . '"
+                            data-shift="' . $schedule->shift . '">
+                            <i class="ti ti-eye"></i> Detail
+                        </button>
+                        <span class="btn btn-outline-secondary btn-sm" style="cursor:help" aria-disabled="true"
+                            title="Area conveyor ini sudah pindah ke e-Kanban v3. Verifikasi dan unverify dilakukan di v3.">
+                            <i class="ti ti-lock"></i> Pindah ke v3
+                        </span>
+                    </div>';
                 }
                 if ($schedule->is_lock == 1) {
                     // Verified — show Detail + Unverify
@@ -342,7 +358,7 @@ class ScheduleVerificationController extends Controller
         );
 
         if (!$result['success']) {
-            return response()->json($result, 500);
+            return response()->json($result, ($result['code'] ?? null) === ScheduleVerificationService::AREA_PINDAH ? 422 : 500);
         }
 
         return response()->json($result);
@@ -383,7 +399,8 @@ class ScheduleVerificationController extends Controller
             // Kanban sudah tercetak: permintaan ditolak, bukan kegagalan server.
             $status = match ($result['code'] ?? null) {
                 ScheduleVerificationService::LISTING_CHANGED => 409,
-                ScheduleVerificationService::PRINTED_KANBAN  => 422,
+                ScheduleVerificationService::PRINTED_KANBAN,
+                ScheduleVerificationService::AREA_PINDAH     => 422,
                 default                                      => 500,
             };
 
@@ -440,7 +457,7 @@ class ScheduleVerificationController extends Controller
         );
 
         if (!$result['success']) {
-            $status = ($result['code'] ?? null) === ScheduleVerificationService::PRINTED_KANBAN ? 422 : 500;
+            $status = in_array($result['code'] ?? null, [ScheduleVerificationService::PRINTED_KANBAN, ScheduleVerificationService::AREA_PINDAH], true) ? 422 : 500;
 
             return response()->json($result, $status);
         }
@@ -468,6 +485,14 @@ class ScheduleVerificationController extends Controller
             'conveyor_id' => 'nullable|integer|exists:master_conveyor,id',
             'reset_mode' => 'nullable|in:full,balance_only',
         ]);
+
+        // Saldo area yang sudah pindah adalah titik awal saldonya di v3. Reset semua conveyor juga ditolak.
+        $terkunci = $request->input('conveyor_id')
+            ? AreaPindah::tolakConveyor($request->input('conveyor_id'))
+            : (AreaPindah::daftar() ? AreaPindah::pesan(AreaPindah::daftar()) . ' Reset per conveyor untuk area lain.' : null);
+        if ($terkunci) {
+            return response()->json(['success' => false, 'message' => $terkunci], 422);
+        }
 
         $balanceOnly = $request->input('reset_mode') === 'balance_only';
 

@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Yajra\DataTables\Facades\DataTables;
+use App\Support\AreaPindah;
 
 class AdditionService
 {
@@ -311,6 +312,11 @@ class AdditionService
                 throw new \Exception('Addition quantity must be greater than zero.');
             }
 
+            // Area yang sudah pindah ke v3; kunci area menunggu sampai transaksi ini selesai.
+            if ($tolak = AreaPindah::tolakConveyor($conveyorId, true)) {
+                throw new \Exception($tolak);
+            }
+
             // 1. Get or create balance record
             if ($type === 'circuit') {
                 $balance = KanbanBalanceCircuit::where([
@@ -426,6 +432,10 @@ class AdditionService
      */
     private function buildStoPreview(CuttingStoImport $importer, string $filePath, string $balanceModel, string $key, int $conveyorId): array
     {
+        if ($tolak = AreaPindah::tolakConveyor($conveyorId)) {
+            throw new \Exception($tolak);
+        }
+
         $matched = $importer->parse($filePath);
         $notFoundCodes = $importer->getNotFoundCodes();
 

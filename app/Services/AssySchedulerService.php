@@ -12,6 +12,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Support\AreaPindah;
 
 class AssySchedulerService
 {
@@ -555,7 +556,8 @@ class AssySchedulerService
     {
         try {
             $query = AssySchedule::whereDate('schedule', '>=', $startDate)
-                ->whereDate('schedule', '<=', $endDate);
+                ->whereDate('schedule', '<=', $endDate)
+                ->whereNotIn('conveyor_id', AreaPindah::conveyorIds());
 
             if ($conveyorId) {
                 $query->where('conveyor_id', $conveyorId);
@@ -699,6 +701,10 @@ class AssySchedulerService
 
             $date = Carbon::parse($date);
             $conveyor = MasterConveyor::findOrFail($conveyorId);
+
+            if ($tolak = AreaPindah::tolakConveyor($conveyorId, true)) {
+                throw new \Exception($tolak);
+            }
 
             // Collect all item IDs that are being updated
             $itemsToUpdateIds = [];

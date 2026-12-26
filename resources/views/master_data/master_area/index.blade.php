@@ -27,6 +27,7 @@
                             <th width="5%">No</th>
                             <th>Area</th>
                             <th width="22%">Aturan Urutan Cut Off</th>
+                            <th width="14%">Dikerjakan di</th>
                             <th width="15%">Action</th>
                         </tr>
                     </thead>
@@ -61,6 +62,7 @@
                             : '<span class="badge bg-secondary">OFF</span>';
                     }
                 },
+                { data: 'pindah_label', name: 'pindah_v3_at', searchable: false, className: 'text-center' },
                 { data: 'action', name: 'action', orderable: false, searchable: false }
             ]
         });
@@ -140,6 +142,40 @@
                         Swal.fire('Error!', xhr.responseJSON.message || 'Something went wrong', 'error');
                     }
                 }
+            });
+        });
+
+        // Kunci / buka kunci area yang pindah ke e-Kanban v3 (hanya admin)
+        $(document).on('click', '.btn-pindah', function () {
+            var id = $(this).data('id');
+            var area = $('<i>').text($(this).data('area')).html();
+            var pindah = Number($(this).data('pindah')) === 1;
+
+            Swal.fire({
+                title: pindah ? 'Kunci area ' + area + '?' : 'Buka kunci area ' + area + '?',
+                html: pindah
+                    ? 'Verifikasi, unverify, print, addition, defect, dan listing manual area ini <b>ditutup di v2</b> dan dilanjutkan di v3. Data dan history tetap bisa dilihat.'
+                    : 'Area ini akan dikerjakan lagi di v2. <b>Jangan dibuka bila sudah aktif di v3</b>: barcode kanban bisa dobel dan sisa lotnya berbeda.',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: pindah ? 'Ya, kunci' : 'Ya, buka',
+                cancelButtonText: 'Batal'
+            }).then((result) => {
+                if (!result.isConfirmed) {
+                    return;
+                }
+                $.ajax({
+                    url: "{{ route('master-data.master-area.index') }}/" + id + "/pindah-v3",
+                    type: 'POST',
+                    data: { _token: '{{ csrf_token() }}', pindah: pindah ? 1 : 0 },
+                    success: function (response) {
+                        table.ajax.reload(null, false);
+                        Swal.fire(pindah ? 'Terkunci' : 'Dibuka', response.message, 'success');
+                    },
+                    error: function (xhr) {
+                        Swal.fire('Error!', xhr.responseJSON?.message || 'Gagal mengubah kunci area', 'error');
+                    }
+                });
             });
         });
 

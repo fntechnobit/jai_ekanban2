@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Yajra\DataTables\Facades\DataTables;
+use App\Support\AreaPindah;
 
 class MasterConveyorService
 {
@@ -155,6 +156,13 @@ class MasterConveyorService
         DB::beginTransaction();
         try {
             $data['updated_by'] = Auth::id();
+
+            // Conveyor yang keluar dari area terkunci akan dikerjakan di v2 dan v3 sekaligus.
+            $areaBaru = array_key_exists('master_area_id', $data) ? $data['master_area_id'] : $conveyor->master_area_id;
+            if ((int) $areaBaru !== (int) $conveyor->master_area_id
+                && ($tolak = AreaPindah::tolakArea($conveyor->master_area_id) ?? AreaPindah::tolakArea($areaBaru === null ? null : (int) $areaBaru))) {
+                throw new \Exception('Area conveyor tidak bisa diganti. ' . $tolak);
+            }
 
             $namaLama = trim((string) $conveyor->conveyor);
             $namaBaru = trim((string) ($data['conveyor'] ?? $namaLama));

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AssyScheduleCircuit;
 use Illuminate\Http\Request;
+use App\Support\AreaPindah;
 use App\Support\CutoffPrintRule;
 use App\Support\SameDay;
 use Illuminate\Support\Facades\DB;
@@ -547,6 +548,9 @@ class EkanbanCircuitService
      */
     private function applyScopeFilters($query, Request $request)
     {
+        // Kanban area yang sudah pindah dicetak dari v3.
+        $query->whereRaw(AreaPindah::SQL_BELUM_PINDAH);
+
         // Machine is required
         $query->where('master_circuit.machine', $request->machine);
 

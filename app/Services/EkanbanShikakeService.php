@@ -9,6 +9,7 @@ use App\Models\MasterShikakeShield;
 use App\Models\MasterShikakeDblCrimp;
 use App\Models\MasterShikakeTwist;
 use Illuminate\Http\Request;
+use App\Support\AreaPindah;
 use App\Support\CutoffPrintRule;
 use App\Support\SameDay;
 use Illuminate\Support\Facades\DB;
@@ -569,6 +570,9 @@ class EkanbanShikakeService
      */
     private function applyScopeFilters($query, Request $request)
     {
+        // Kanban area yang sudah pindah dicetak dari v3.
+        $query->whereRaw(AreaPindah::SQL_BELUM_PINDAH);
+
         // Machine filter (required)
         $query->where('master_shikake.machine', $request->machine);
 

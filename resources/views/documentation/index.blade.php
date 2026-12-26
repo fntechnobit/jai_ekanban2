@@ -706,6 +706,16 @@ listing 331  &rarr;  S1 CO5 30, S2 CO5 31   lewat jatah    &rarr; <b>over</b></d
                 sehari-hari. Diurutkan dari yang paling terasa di lapangan.</p>
 
                 <div class="doc-panel mb-3">
+                    <div class="doc-panel-title">Area yang sudah pindah ke e-Kanban v3 terkunci di sini</div>
+                    <ul class="small mb-0">
+                        <li>Verifikasi, unverify, print, addition, defect, dan listing manual area itu ditolak dengan pesan
+                            &ldquo;sudah pindah ke e-Kanban v3&rdquo;. Lanjutkan di v3, termasuk sisa kanban yang belum diprint.</li>
+                        <li>Data dan history print tetap bisa dilihat. Area lain berjalan seperti biasa.</li>
+                        <li>Admin mengunci area di <strong>Master Data &rsaquo; Area Data</strong>, tombol gembok.</li>
+                    </ul>
+                </div>
+
+                <div class="doc-panel mb-3">
                     <div class="doc-panel-title">Badge &ldquo;Sinkron&rdquo; dan &ldquo;Generate&rdquo; di header menunjukkan waktu proses berjalan</div>
                     <p class="small mb-2">Dulu kedua badge membaca waktu dari data: <strong>Sinkron</strong> = kapan listing
                     terakhir <em>berubah</em>, <strong>Generate</strong> = kapan baris jadwal terakhir dibuat (ikut bergeser saat

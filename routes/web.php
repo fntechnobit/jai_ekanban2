@@ -88,6 +88,7 @@ Route::middleware('auth')->group(function () {
     Route::prefix('master-data')->name('master-data.')->group(function () {
         // Area Data Management
         Route::resource('master-area', MasterAreaController::class);
+        Route::post('master-area/{id}/pindah-v3', [MasterAreaController::class, 'pindah'])->whereNumber('id')->name('master-area.pindah');
         Route::get('master-area/datatable/data', [MasterAreaController::class, 'datatable'])->name('master-area.datatable');
 
         // Carline Data Management

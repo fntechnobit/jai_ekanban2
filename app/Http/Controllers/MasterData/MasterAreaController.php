@@ -72,6 +72,27 @@ class MasterAreaController extends Controller
         }
     }
 
+    /** Kunci atau buka kunci area yang pindah ke e-Kanban v3. Hanya admin. */
+    public function pindah(Request $request, $id)
+    {
+        if (!$request->user()->isAdmin()) {
+            return ResponseHelper::forbidden('Hanya admin yang dapat mengunci area.');
+        }
+        $pindah = (bool) $request->validate(['pindah' => 'required|boolean'])['pindah'];
+
+        try {
+            $area = $this->masterAreaService->kunciPindah($id, $pindah);
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+
+            return ResponseHelper::error('Area belum bisa diubah karena masih ada verifikasi atau addition yang berjalan. Coba lagi sebentar.', 409);
+        }
+
+        return ResponseHelper::success(null, $pindah
+            ? "Area {$area->area} terkunci di v2. Tunggu semua print yang sedang berjalan selesai sebelum memindahkannya di v3."
+            : "Kunci area {$area->area} dibuka. Area ini dikerjakan lagi di v2.");
+    }
+
     public function destroy($id)
     {
         try {

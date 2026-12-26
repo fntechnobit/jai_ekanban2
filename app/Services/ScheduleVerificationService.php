@@ -10,6 +10,7 @@ use App\Models\MasterConveyor;
 use App\Services\Schedule\DayListingRefresher;
 use App\Services\Schedule\DayScheduleBuilder;
 use App\Services\Schedule\ShiftCapacityCalculator;
+use App\Support\AreaPindah;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -22,6 +23,9 @@ class ScheduleVerificationService
 
     /** Kode galat verify/unverify: shift ini sudah punya kanban yang tercetak. */
     public const PRINTED_KANBAN = 'printed_kanban';
+
+    /** Kode galat verify/unverify/simpan: area conveyor ini sudah pindah ke e-Kanban v3. */
+    public const AREA_PINDAH = 'area_pindah';
 
     protected KanbanGeneratorService $kanbanGenerator;
     protected ShiftCapacityCalculator $capacityCalculator;
@@ -715,6 +719,10 @@ class ScheduleVerificationService
      */
     public function saveVerification($conveyorId, $date, $shift, $schedules = [], $newItems = [])
     {
+        if ($tolak = AreaPindah::tolakConveyor($conveyorId)) {
+            return ['success' => false, 'code' => self::AREA_PINDAH, 'message' => $tolak];
+        }
+
         try {
             DB::beginTransaction();
 
@@ -860,7 +868,12 @@ class ScheduleVerificationService
      */
     private function lockConveyorForScheduling($conveyorId): void
     {
-        MasterConveyor::whereKey($conveyorId)->lockForUpdate()->first(['id']);
+        $conveyor = MasterConveyor::whereKey($conveyorId)->lockForUpdate()->first(['id', 'master_area_id']);
+
+        // Diperiksa lagi sesudah menunggu kunci: area bisa dikunci selama verify memeriksa SIREP.
+        if ($tolak = AreaPindah::tolakArea($conveyor?->master_area_id, true)) {
+            throw new \RuntimeException($tolak);
+        }
     }
 
     /**
@@ -920,6 +933,10 @@ class ScheduleVerificationService
      */
     public function verifySchedule($conveyorId, $date, $shift, $cutoffs = [], ?string $listingToken = null, bool $allowPastDate = false)
     {
+        if ($tolak = AreaPindah::tolakConveyor($conveyorId)) {
+            return ['success' => false, 'code' => self::AREA_PINDAH, 'message' => $tolak];
+        }
+
         if ($alasan = $this->verifyBlockedReason($date)) {
             if (!$allowPastDate) {
                 Log::warning('Verify ditolak: tanggal sudah lewat', [
@@ -1447,6 +1464,10 @@ class ScheduleVerificationService
      */
     public function unverifySchedule($conveyorId, $date, $shift, bool $allowPrinted = false)
     {
+        if ($tolak = AreaPindah::tolakConveyor($conveyorId)) {
+            return ['success' => false, 'code' => self::AREA_PINDAH, 'message' => $tolak];
+        }
+
         try {
             DB::beginTransaction();
 

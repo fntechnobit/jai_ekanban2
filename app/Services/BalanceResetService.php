@@ -9,6 +9,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Support\AreaPindah;
 
 /**
  * Menyamakan saldo kanban sistem ini dengan sistem pembanding (v1).
@@ -392,6 +393,12 @@ class BalanceResetService
      */
     public function apply(array $conveyorIds, string $cutoff, ?string $note = null): array
     {
+        foreach ($conveyorIds as $conveyorId) {
+            if ($tolak = AreaPindah::tolakConveyor($conveyorId)) {
+                return ['success' => false, 'message' => $tolak];
+            }
+        }
+
         $preview = $this->preview($conveyorIds, $cutoff);
 
         if (!$preview['ok']) {

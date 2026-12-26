@@ -18,6 +18,7 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Yajra\DataTables\Facades\DataTables;
+use App\Support\AreaPindah;
 
 /**
  * Listing manual: listing yang diinput langsung di e-Kanban, di samping listing SIREP.
@@ -187,6 +188,7 @@ class ManualListingService
     public function delete(ListingStage $listing): array
     {
         $this->assertEditable($listing);
+        $this->tolakAreaPindah((string) $listing->conveyor);
 
         $target = $this->target($listing->listing_date_time, $listing->conveyor);
 
@@ -205,6 +207,8 @@ class ManualListingService
      */
     public function persist(array $attributes, ?ListingStage $listing = null): array
     {
+        $this->tolakAreaPindah((string) ($attributes['conveyor'] ?? ''), (string) $listing?->conveyor);
+
         if ($listing === null) {
             $listing = ListingStage::create($attributes + [
                 'created_by' => Auth::id(),
@@ -661,5 +665,15 @@ class ManualListingService
         $validation->setFormula1($formula);
 
         return $validation;
+    }
+
+    /** Listing area yang sudah pindah diisi di v3; di sini tidak akan pernah menjadi kanban. */
+    private function tolakAreaPindah(string ...$conveyors): void
+    {
+        foreach (array_unique(array_filter($conveyors)) as $conveyor) {
+            if ($tolak = AreaPindah::tolakNamaConveyor($conveyor)) {
+                throw new \DomainException($tolak);
+            }
+        }
     }
 }

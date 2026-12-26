@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
+use App\Support\AreaPindah;
 
 class EkanbanShikakeController extends Controller
 {
@@ -133,6 +134,9 @@ class EkanbanShikakeController extends Controller
         // sudah tercetak tetapi statusnya gagal tersimpan otomatis (tanpa print ulang).
         if ($request->boolean('mark_only')) {
             $manual = $request->boolean('manual');
+            if ($manual && ($tolak = AreaPindah::tolakPrint($ids))) {
+                return response()->json(['ok' => false, 'message' => $tolak], 422);
+            }
             $updated = $this->ekanbanShikakeService->markAsPrinted($ids, Auth::id(), $manual);
 
             // Baca ulang dari database: "ok" hanya dikirim bila SEMUA kanban di grup
@@ -164,6 +168,10 @@ class EkanbanShikakeController extends Controller
             }
 
             return response()->json(['ok' => true, 'verify' => $verify]);
+        }
+
+        if ($tolak = AreaPindah::tolakPrint($ids)) {
+            return response()->json(['ok' => false, 'message' => $tolak], 422);
         }
 
         // Only admins may reprint a kanban that has already been printed before

@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Yajra\DataTables\Facades\DataTables;
+use App\Support\AreaPindah;
 
 class DefectService
 {
@@ -292,6 +293,11 @@ class DefectService
                 'meta' => $meta
             ]);
 
+            // Area yang sudah pindah ke v3; kunci area menunggu sampai transaksi ini selesai.
+            if ($tolak = AreaPindah::tolakConveyor($conveyorId, true)) {
+                throw new \Exception($tolak);
+            }
+
             // 1. Get current balance
             if ($type === 'circuit') {
                 $balance = KanbanBalanceCircuit::where([
@@ -387,6 +393,10 @@ class DefectService
      */
     public function previewCuttingSto(string $filePath, int $conveyorId): array
     {
+        if ($tolak = AreaPindah::tolakConveyor($conveyorId)) {
+            throw new \Exception($tolak);
+        }
+
         $importer = new CuttingStoImport($conveyorId);
         $matched = $importer->parse($filePath);
         $notFoundCodes = $importer->getNotFoundCodes();

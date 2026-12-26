@@ -25,6 +25,9 @@ class MasterArea extends Model
 
     protected $casts = [
         'cutoff_print_rule' => 'boolean',
+        // Terisi = area dikerjakan di e-Kanban v3 (App\Support\AreaPindah). Sengaja tidak fillable:
+        // hanya diubah lewat MasterAreaService::kunciPindah.
+        'pindah_v3_at'      => 'datetime',
     ];
 
     /**
