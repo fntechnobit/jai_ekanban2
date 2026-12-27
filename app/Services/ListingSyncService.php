@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Listing;
 use App\Models\ListingStage;
 use App\Models\MasterConveyor;
 use App\Services\Listing\ListingFetchResult;
@@ -864,36 +863,5 @@ class ListingSyncService
     private function nilai($value): string
     {
         return $value === null || $value === '' ? '-' : (string) $value;
-    }
-
-    /**
-     * Statistik sinkronisasi.
-     *
-     * Pada mode API tidak ada tabel sumber yang dapat dibaca langsung, sehingga
-     * `latest_in_listing` hanya terisi bila jalur database lama masih tersedia.
-     */
-    public function getSyncStatistics()
-    {
-        // Statistik sinkronisasi: listing manual bukan hasil sinkron, jadi tidak dihitung.
-        $latestInStage = ListingStage::fromSirep()->orderBy('listing_date_time', 'desc')->first();
-        $totalInStage  = ListingStage::fromSirep()->count();
-
-        $latestInListing = null;
-
-        if ($this->source->name() === 'db') {
-            try {
-                $latest = Listing::orderBy('time', 'desc')->first();
-                $latestInListing = $latest?->time;
-            } catch (\Throwable $e) {
-                Log::warning('Tidak dapat membaca statistik dari database listing', ['error' => $e->getMessage()]);
-            }
-        }
-
-        return [
-            'source'            => $this->source->name(),
-            'latest_in_listing' => $latestInListing,
-            'latest_in_stage'   => $latestInStage ? $latestInStage->listing_date_time : null,
-            'total_in_stage'    => $totalInStage,
-        ];
     }
 }

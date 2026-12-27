@@ -6,7 +6,6 @@ use App\Http\Controllers\DefectController;
 use App\Http\Controllers\System\UserController;
 use App\Http\Controllers\System\UserGroupController;
 use App\Http\Controllers\System\MenuController;
-use App\Http\Controllers\System\ListingSyncController;
 use App\Http\Controllers\System\BalanceResetController;
 use App\Http\Controllers\System\DatabaseBackupController;
 use App\Http\Controllers\Schedule\AssySchedulerController;
@@ -67,11 +66,6 @@ Route::middleware('auth')->group(function () {
         Route::get('menus/datatable/data', [MenuController::class, 'datatable'])->name('menus.datatable');
         Route::get('menus/tree/data', [MenuController::class, 'getTreeData'])->name('menus.tree');
         Route::post('menus/reorder', [MenuController::class, 'reorder'])->name('menus.reorder');
-
-        // Listing Synchronization
-        Route::get('listing-sync', [ListingSyncController::class, 'index'])->name('listing-sync.index');
-        Route::post('listing-sync/sync', [ListingSyncController::class, 'sync'])->name('listing-sync.sync');
-        Route::get('listing-sync/statistics', [ListingSyncController::class, 'statistics'])->name('listing-sync.statistics');
 
         // Samakan Saldo Kanban dengan sistem pembanding
         Route::get('balance-reset', [BalanceResetController::class, 'index'])->name('balance-reset.index');

@@ -222,15 +222,6 @@ class MenuSeeder extends Seeder
                 'is_active' => true,
             ],
             [
-                'code'      => 'listing_sync',
-                'name'      => 'Synchronize List Assy',
-                'url'       => '/system/listing-sync',
-                'icon'      => 'fa-solid fa-arrows-rotate',
-                'parent_id' => $systemMenu->id,
-                'order'     => 4,
-                'is_active' => true,
-            ],
-            [
                 'code'      => 'database_backup',
                 'name'      => 'Backup Database',
                 'url'       => '/system/database-backup',
